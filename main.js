@@ -1,0 +1,1311 @@
+'use strict';
+/*
+ * Mes Tâches — application de bureau Windows (portable)
+ * Processus principal : fenêtre, icône de la zone de notification, stockage,
+ * rappels, import Excel, synchronisation Outlook, liens.
+ */
+const { app, BrowserWindow, Tray, Menu, ipcMain, dialog, shell, Notification, nativeImage, screen, net, globalShortcut } = require('electron');
+const path = require('path');
+const fs = require('fs');
+const { execFile } = require('child_process');
+const XLSX = require('xlsx');
+const U = require('./renderer/common.js');
+
+const APP_NAME = 'Mes Tâches';
+const APP_ID = 'fr.mestaches.app';
+
+// ---------------------------------------------------------------- Portabilité
+// En mode portable, les données sont stockées à côté du .exe (dossier "MesTaches-data").
+const PORTABLE_DIR = process.env.PORTABLE_EXECUTABLE_DIR;
+const PORTABLE_FILE = process.env.PORTABLE_EXECUTABLE_FILE;
+// Données à côté du programme (même si l'exécutable Electron officiel n'est pas renommé)
+const IN_ASAR = /\.asar([\\/]|$)/.test(__dirname);
+const APP_DIR = PORTABLE_DIR || ((app.isPackaged || IN_ASAR) ? path.dirname(process.execPath) : __dirname);
+const BASE_DIR = path.join(APP_DIR, 'MesTaches-data');
+try { fs.mkdirSync(BASE_DIR, { recursive: true }); } catch (e) { /* ignore */ }
+app.setPath('userData', path.join(BASE_DIR, 'cache'));
+const DATA_FILE = path.join(BASE_DIR, 'data.json');
+const BACKUP_DIR = path.join(BASE_DIR, 'sauvegardes');
+
+if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
+app.setAppUserModelId(APP_ID);
+
+// ---------------------------------------------------------------- Données
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+
+function defaultData() {
+  const t = new Date();
+  const iso = (d) => d.toISOString().slice(0, 10);
+  const add = (n) => { const d = new Date(t); d.setDate(d.getDate() + n); return iso(d); };
+  return {
+    version: 1,
+    tasks: [
+      { id: uid(), title: 'Bienvenue ! Cochez-moi quand c\'est fait', description: 'Exemple de tâche. Vous pouvez la modifier ou la supprimer.', theme: 'th-work', start: add(-2), deadline: add(3), progress: 30, done: false, archived: false, createdAt: new Date().toISOString(), source: 'manuel' },
+      { id: uid(), title: 'Importer mon planning Excel', description: 'Configuration → Import Excel', theme: 'th-admin', start: add(0), deadline: add(7), progress: 0, done: false, archived: false, createdAt: new Date().toISOString(), source: 'manuel' }
+    ],
+    links: [
+      { id: uid(), name: 'Documents', type: 'dossier', target: '%USERPROFILE%\\Documents', theme: 'th-work' },
+      { id: uid(), name: 'Calculatrice', type: 'appli', target: 'calc.exe', theme: 'th-tools' },
+      { id: uid(), name: 'Outlook Web', type: 'web', target: 'https://outlook.office.com/calendar', theme: 'th-tools' }
+    ],
+    meetings: [],
+    reminderLog: {},
+    settings: {
+      themes: [
+        { id: 'th-work', name: 'Travail', color: '#3b82f6' },
+        { id: 'th-admin', name: 'Administratif', color: '#f59e0b' },
+        { id: 'th-tools', name: 'Outils', color: '#10b981' },
+        { id: 'th-perso', name: 'Personnel', color: '#a855f7' }
+      ],
+      reminders: { daysBefore: [7, 3, 1, 0], hour: '09:00', overdueDaily: true, meetingMinutesBefore: 15, meetingReminders: true, mode: 'popup', sound: true },
+      outlook: { enabled: false, method: 'com', icsUrl: '', daysPast: 7, daysAhead: 60, autoSyncMinutes: 30, lastSync: null, lastError: null,
+        flagged: { enabled: false, theme: '', markDone: true, closeWhenUnflagged: true, lastCount: 0 },
+        push: { enabled: false, onlyActive: true, lastPush: null, lastError: null } },
+      calendar: { weekend: [0, 6], holidays: true, alsace: false, periods: [], fixed: [] },
+      quickAdd: { enabled: true, shortcut: 'Control+Alt+T' },
+      templates: [],
+      savedFilters: [],
+      team: [],
+      hierarchy: [
+        { id: 'h-1', level: 'N+1', name: '', role: '', email: '', color: '#0ea5e9', inNote: true },
+        { id: 'h-2', level: 'N+2', name: '', role: '', email: '', color: '#8b5cf6', inNote: true },
+        { id: 'h-3', level: 'N+3', name: '', role: '', email: '', color: '#d946ef', inNote: true },
+        { id: 'h-4', level: 'N+4', name: '', role: '', email: '', color: '#f43f5e', inNote: true }
+      ],
+      noteAssoc: { title: 'Note associée : {tâche}', daysBefore: 2, priority: 2 },
+      me: '',
+      subtasks: { autoProgress: true, autoComplete: true },
+      excel: {
+        sheet: '',
+        mode: 'merge',
+        columns: { title: 'Tâche', start: 'Début', deadline: 'Échéance', progress: 'Avancement', description: 'Description', theme: 'Thème' }
+      },
+      gantt: { height: 'normale', radius: 6, style: 'plein', label: 'titre-pct', labelPos: 'dedans', colorBy: 'theme', showProgress: true, shadow: false },
+      general: { startWithWindows: false, startHidden: false, closeToTray: true, ganttWeeks: 4, widget: false, widgetOnTop: true, soonDays: 3, autoArchiveDays: 0, appearance: 'sombre' }
+    }
+  };
+}
+
+function deepMerge(base, extra) {
+  if (Array.isArray(base) || typeof base !== 'object' || base === null) return extra === undefined ? base : extra;
+  const out = { ...base };
+  for (const k of Object.keys(extra || {})) {
+    out[k] = (k in base && typeof base[k] === 'object' && base[k] !== null && !Array.isArray(base[k]))
+      ? deepMerge(base[k], extra[k]) : extra[k];
+  }
+  return out;
+}
+
+let db;
+function loadData() {
+  try {
+    if (fs.existsSync(DATA_FILE)) {
+      const raw = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+      const def = defaultData();
+      db = { ...def, ...raw, settings: deepMerge(def.settings, raw.settings || {}) };
+      db.reminderLog = db.reminderLog || {};
+      db.meetings = db.meetings || [];
+      return;
+    }
+  } catch (e) {
+    try { fs.copyFileSync(DATA_FILE, DATA_FILE + '.corrompu-' + Date.now()); } catch (_) { /* ignore */ }
+  }
+  db = defaultData();
+  saveData();
+}
+
+let saveTimer = null;
+function saveData() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(writeNow, 200);
+}
+function writeNow() {
+  try {
+    const tmp = DATA_FILE + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(db, null, 2), 'utf8');
+    fs.renameSync(tmp, DATA_FILE);
+  } catch (e) { console.error('Sauvegarde impossible', e); }
+}
+function dailyBackup() {
+  try {
+    fs.mkdirSync(BACKUP_DIR, { recursive: true });
+    const f = path.join(BACKUP_DIR, 'data-' + localISODate(new Date()) + '.json');
+    if (!fs.existsSync(f) && fs.existsSync(DATA_FILE)) fs.copyFileSync(DATA_FILE, f);
+    const files = fs.readdirSync(BACKUP_DIR).filter((n) => n.startsWith('data-')).sort();
+    while (files.length > 14) fs.unlinkSync(path.join(BACKUP_DIR, files.shift()));
+  } catch (e) { /* ignore */ }
+}
+
+function publicData() {
+  const { reminderLog, outlookMap, outlookHash, mailMap, ...rest } = db;
+  return rest;
+}
+function broadcast() {
+  const payload = publicData();
+  for (const w of [mainWin, widgetWin]) if (w && !w.isDestroyed()) w.webContents.send('data-changed', payload);
+  updateTray();
+}
+
+// ---------------------------------------------------------------- Dates
+function localISODate(d) {
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+}
+function parseLocalDate(s) {
+  if (!s) return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2}))?/.exec(s);
+  if (!m) return null;
+  return new Date(+m[1], +m[2] - 1, +m[3], m[4] ? +m[4] : 0, m[5] ? +m[5] : 0);
+}
+function daysBetween(a, b) { // jours calendaires de a vers b
+  const da = new Date(a.getFullYear(), a.getMonth(), a.getDate());
+  const dbb = new Date(b.getFullYear(), b.getMonth(), b.getDate());
+  return Math.round((dbb - da) / 86400000);
+}
+
+// ---------------------------------------------------------------- Fenêtres
+let mainWin = null, widgetWin = null, popupWin = null, tray = null;
+let isQuitting = false;
+const ICON = path.join(__dirname, 'assets', 'icon.png');
+const TRAY_ICON = path.join(__dirname, 'assets', 'tray.png');
+const TRAY_ICON_ALERT = path.join(__dirname, 'assets', 'tray-alert.png');
+
+function webPrefs() {
+  return { preload: path.join(__dirname, 'preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, spellcheck: false };
+}
+
+function createMainWindow(show) {
+  mainWin = new BrowserWindow({
+    width: 1280, height: 820, minWidth: 900, minHeight: 600,
+    title: APP_NAME, icon: ICON, show: false, backgroundColor: '#0f172a',
+    autoHideMenuBar: true, webPreferences: webPrefs()
+  });
+  mainWin.removeMenu();
+  mainWin.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  mainWin.once('ready-to-show', () => { if (show) mainWin.show(); });
+  mainWin.on('close', (e) => {
+    if (!isQuitting && db.settings.general.closeToTray) { e.preventDefault(); mainWin.hide(); }
+  });
+  mainWin.on('closed', () => { mainWin = null; if (!isQuitting && !db.settings.general.closeToTray) quitApp(); });
+  mainWin.webContents.setWindowOpenHandler(({ url }) => { openExternalSafe(url); return { action: 'deny' }; });
+  mainWin.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('file://')) { e.preventDefault(); openExternalSafe(url); } });
+}
+
+function showMain(view) {
+  if (!mainWin) createMainWindow(true);
+  if (mainWin.isMinimized()) mainWin.restore();
+  mainWin.show(); mainWin.focus();
+  if (view) mainWin.webContents.send('navigate', view);
+}
+
+function createWidget() {
+  if (widgetWin && !widgetWin.isDestroyed()) return;
+  const wa = screen.getPrimaryDisplay().workArea;
+  const pos = db.settings.general.widgetBounds || { width: 320, height: 420, x: wa.x + wa.width - 340, y: wa.y + 20 };
+  widgetWin = new BrowserWindow({
+    ...pos, minWidth: 260, minHeight: 200, frame: false, transparent: false, resizable: true,
+    skipTaskbar: true, alwaysOnTop: !!db.settings.general.widgetOnTop, show: false,
+    backgroundColor: '#0f172a', icon: ICON, webPreferences: webPrefs()
+  });
+  widgetWin.loadFile(path.join(__dirname, 'renderer', 'widget.html'));
+  widgetWin.once('ready-to-show', () => widgetWin.showInactive());
+  const saveBounds = () => { if (widgetWin && !widgetWin.isDestroyed()) { db.settings.general.widgetBounds = widgetWin.getBounds(); saveData(); } };
+  widgetWin.on('moved', saveBounds); widgetWin.on('resized', saveBounds);
+  widgetWin.on('closed', () => { widgetWin = null; });
+}
+function destroyWidget() { if (widgetWin && !widgetWin.isDestroyed()) widgetWin.destroy(); widgetWin = null; }
+function applyWidgetSetting() {
+  if (db.settings.general.widget) { createWidget(); if (widgetWin) widgetWin.setAlwaysOnTop(!!db.settings.general.widgetOnTop); }
+  else destroyWidget();
+}
+
+// ---------------------------------------------------------------- Tray
+function autoArchive() {
+  const n = Number(db.settings.general.autoArchiveDays) || 0;
+  if (n <= 0) return false;
+  const limit = Date.now() - n * 86400000;
+  let changed = false;
+  for (const t of db.tasks) {
+    if (t.done && !t.archived && t.doneAt && new Date(t.doneAt).getTime() < limit) { t.archived = true; t.archivedAt = new Date().toISOString(); changed = true; }
+  }
+  if (changed) saveData();
+  return changed;
+}
+
+function trayCounts() {
+  const today = new Date();
+  let late = 0, todayN = 0, soon = 0;
+  for (const t of db.tasks) {
+    if (t.done || t.archived || !t.deadline) continue;
+    const d = daysBetween(today, parseLocalDate(t.deadline));
+    if (d < 0) late++; else if (d === 0) todayN++; else if (d <= (db.settings.general.soonDays || 3)) soon++;
+  }
+  return { late, todayN, soon };
+}
+function updateTray() {
+  if (!tray) return;
+  const c = trayCounts();
+  const active = db.tasks.filter((t) => !t.done && !t.archived).length;
+  tray.setToolTip(`${APP_NAME}\n${active} tâche(s) en cours\n${c.late} en retard · ${c.todayN} aujourd'hui · ${c.soon} bientôt`);
+  try { tray.setImage(nativeImage.createFromPath((c.late + c.todayN) > 0 ? TRAY_ICON_ALERT : TRAY_ICON)); } catch (e) { /* ignore */ }
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: `Ouvrir ${APP_NAME}`, click: () => showMain() },
+    { label: 'Tâches', click: () => showMain('tasks') },
+    { label: 'Planning (Gantt)', click: () => showMain('gantt') },
+    { label: 'Liens utiles', click: () => showMain('links') },
+    { type: 'separator' },
+    { label: 'Widget flottant', type: 'checkbox', checked: !!db.settings.general.widget, click: (mi) => { db.settings.general.widget = mi.checked; saveData(); applyWidgetSetting(); broadcast(); } },
+    { label: 'Ajout rapide…' + (db.settings.quickAdd && db.settings.quickAdd.enabled ? '  (' + db.settings.quickAdd.shortcut.replace('Control', 'Ctrl') + ')' : ''), click: showQuickAdd },
+    { label: 'Synchroniser Outlook', enabled: !!db.settings.outlook.enabled, click: () => syncOutlook().then(broadcast) },
+    { label: 'Vérifier les rappels', click: () => checkReminders(true) },
+    { label: 'Aide (F1)', click: () => openHelp() },
+    { type: 'separator' },
+    { label: 'Quitter', click: quitApp }
+  ]));
+}
+function createTray() {
+  tray = new Tray(nativeImage.createFromPath(TRAY_ICON));
+  tray.on('click', () => { if (mainWin && mainWin.isVisible() && mainWin.isFocused()) mainWin.hide(); else showMain(); });
+  updateTray();
+}
+
+function quitApp() { isQuitting = true; writeNow(); app.quit(); }
+
+// ---------------------------------------------------------------- Rappels
+let pendingPopupItems = [];
+
+function hourReached(now) {
+  const [h, m] = String(db.settings.reminders.hour || '09:00').split(':').map(Number);
+  return now.getHours() * 60 + now.getMinutes() >= (h || 0) * 60 + (m || 0);
+}
+
+function checkReminders(manual) {
+  const now = new Date();
+  const r = db.settings.reminders;
+  const thresholds = [...new Set((r.daysBefore || []).map(Number).filter((n) => !isNaN(n) && n >= 0))].sort((a, b) => a - b);
+  const items = [];
+  const log = db.reminderLog;
+
+  for (const t of db.tasks) {
+    if (t.done || t.archived || !t.deadline) continue;
+    const L = (log[t.id] = log[t.id] || {});
+    const dl = parseLocalDate(t.deadline);
+    const left = daysBetween(now, dl);
+
+    // Rappel reporté (« Rappeler plus tard »)
+    if (L.snoozeUntil) {
+      if (now >= new Date(L.snoozeUntil)) { delete L.snoozeUntil; items.push(taskItem(t, left)); }
+      continue;
+    }
+    if (manual) { if (left <= (thresholds[thresholds.length - 1] ?? 0)) items.push(taskItem(t, left)); continue; }
+    if (!hourReached(now) && left > 0) continue;
+
+    if (left < 0) {
+      const key = 'retard-' + localISODate(now);
+      if (r.overdueDaily && !L[key] && hourReached(now)) { L[key] = true; items.push(taskItem(t, left)); }
+      continue;
+    }
+    // Seuils « J-n » : on n'envoie qu'un rappel, même si plusieurs seuils ont été manqués
+    const applicable = thresholds.filter((d) => left <= d);
+    if (!applicable.length) continue;
+    const unsent = applicable.filter((d) => !L['j' + d + '-' + t.deadline]);
+    if (unsent.length) {
+      applicable.forEach((d) => { L['j' + d + '-' + t.deadline] = true; });
+      items.push(taskItem(t, left));
+    }
+  }
+
+  // Rappels personnalisés de chaque tâche (date + heure précises)
+  for (const t of db.tasks) {
+    if (t.archived || t.done || !Array.isArray(t.reminders)) continue;
+    const L = (log[t.id] = log[t.id] || {});
+    for (const rm of t.reminders) {
+      const at = U.parse(rm.at); if (!at) continue;
+      const key = 'perso-' + rm.at;
+      if (at <= now && !L[key]) {
+        L[key] = true;
+        if (now - at < 7 * 86400000) items.push({ ...taskItem(t, daysBetween(now, parseLocalDate(t.deadline) || now)), custom: rm.at, note: rm.note || '' });
+      }
+    }
+  }
+  if (r.meetingReminders) {
+    const before = (Number(r.meetingMinutesBefore) || 15) * 60000;
+    for (const m of db.meetings) {
+      if (m.allDay) continue;
+      const st = new Date(m.start);
+      const diff = st - now;
+      const key = 'reunion-' + m.id;
+      if (diff <= before && diff > -5 * 60000 && !log[key]) {
+        log[key] = true;
+        items.push({ kind: 'meeting', id: m.id, title: m.subject || '(sans objet)', when: st.toISOString(), location: m.location || '', minutes: Math.max(0, Math.round(diff / 60000)) });
+      }
+    }
+  }
+  // Nettoyage du journal (tâches supprimées / réunions passées)
+  const ids = new Set(db.tasks.map((t) => t.id));
+  for (const k of Object.keys(log)) {
+    if (k.startsWith('reunion-')) { if (!db.meetings.some((m) => 'reunion-' + m.id === k)) delete log[k]; }
+    else if (!ids.has(k)) delete log[k];
+  }
+  saveData();
+  updateTray();
+  if (items.length) fireReminders(items);
+  else if (manual) fireReminders([{ kind: 'info', id: 'info', title: 'Aucune échéance proche 🎉' }]);
+}
+
+function taskItem(t, left) {
+  const theme = db.settings.themes.find((x) => x.id === t.theme);
+  return { kind: 'task', id: t.id, title: t.title, deadline: t.deadline, left, progress: t.progress || 0, color: theme ? theme.color : '#64748b' };
+}
+
+function fireReminders(items) {
+  const mode = db.settings.reminders.mode || 'popup';
+  if (mode === 'native' || mode === 'both') {
+    if (Notification.isSupported()) {
+      const real = items.filter((i) => i.kind !== 'info');
+      const body = (real.length ? real : items).slice(0, 4).map((i) => '• ' + i.title + (i.kind === 'task' ? ' — ' + leftLabel(i.left) : i.kind === 'meeting' ? ' — dans ' + i.minutes + ' min' : '')).join('\n');
+      const n = new Notification({ title: `${APP_NAME} — ${real.length || ''} rappel(s)`, body, icon: ICON, silent: !db.settings.reminders.sound });
+      n.on('click', () => showMain('tasks'));
+      n.show();
+    }
+    if (mode === 'native') return;
+  }
+  showPopup(items);
+}
+function leftLabel(left) {
+  if (left < 0) return `en retard de ${-left} j`;
+  if (left === 0) return 'échéance aujourd\'hui';
+  if (left === 1) return 'échéance demain';
+  return `échéance dans ${left} j`;
+}
+
+function showPopup(items) {
+  // fusionne avec ce qui est déjà affiché
+  for (const it of items) {
+    const i = pendingPopupItems.findIndex((p) => p.kind === it.kind && p.id === it.id);
+    if (i >= 0) pendingPopupItems[i] = it; else pendingPopupItems.push(it);
+  }
+  pendingPopupItems = pendingPopupItems.filter((p) => p.kind !== 'info' || pendingPopupItems.length === 1);
+  const wa = screen.getPrimaryDisplay().workArea;
+  const h = Math.min(120 + pendingPopupItems.length * 78, 560);
+  const w = 400;
+  if (popupWin && !popupWin.isDestroyed()) {
+    popupWin.setBounds({ x: wa.x + wa.width - w - 16, y: wa.y + wa.height - h - 16, width: w, height: h });
+    popupWin.webContents.send('reminder-items', pendingPopupItems, !!db.settings.reminders.sound);
+    popupWin.showInactive();
+    return;
+  }
+  popupWin = new BrowserWindow({
+    x: wa.x + wa.width - w - 16, y: wa.y + wa.height - h - 16, width: w, height: h,
+    frame: false, resizable: false, alwaysOnTop: true, skipTaskbar: true, show: false,
+    backgroundColor: '#0f172a', icon: ICON, webPreferences: webPrefs()
+  });
+  popupWin.setAlwaysOnTop(true, 'screen-saver');
+  popupWin.loadFile(path.join(__dirname, 'renderer', 'reminder.html'));
+  popupWin.webContents.once('did-finish-load', () => {
+    popupWin.webContents.send('reminder-items', pendingPopupItems, !!db.settings.reminders.sound);
+    popupWin.showInactive();
+  });
+  popupWin.on('closed', () => { popupWin = null; pendingPopupItems = []; });
+}
+
+// ---------------------------------------------------------------- Outlook
+const OUTLOOK_PS = `
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+try { $ol = New-Object -ComObject Outlook.Application } catch { Write-Output '{"error":"OUTLOOK_INDISPONIBLE"}'; exit 0 }
+try {
+  $ns = $ol.GetNamespace('MAPI')
+  $cal = $ns.GetDefaultFolder(9)
+  $items = $cal.Items
+  $items.Sort('[Start]')
+  $items.IncludeRecurrences = $true
+  $s = (Get-Date).Date.AddDays(-__PAST__)
+  $e = (Get-Date).Date.AddDays(__AHEAD__)
+  $filter = "[Start] >= '" + $s.ToString('g') + "' AND [Start] <= '" + $e.ToString('g') + "'"
+  $res = $items.Restrict($filter)
+  $out = New-Object System.Collections.ArrayList
+  foreach ($a in $res) {
+    if ($a.Start -gt $e) { break }
+    try { if ([string]$a.Categories -like '*Mes T*ches*') { continue } } catch {}
+    $gid = ''
+    try { $gid = [string]$a.GlobalAppointmentID } catch { $gid = [string]$a.EntryID }
+    [void]$out.Add([pscustomobject]@{
+      id = $gid.Substring([Math]::Max(0, $gid.Length - 24)) + '_' + $a.Start.ToString('yyyyMMddHHmm')
+      subject = [string]$a.Subject
+      start = $a.Start.ToString('yyyy-MM-ddTHH:mm:ss')
+      end = $a.End.ToString('yyyy-MM-ddTHH:mm:ss')
+      location = [string]$a.Location
+      allDay = [bool]$a.AllDayEvent
+      busy = [int]$a.BusyStatus
+    })
+    if ($out.Count -ge 1500) { break }
+  }
+  Write-Output (ConvertTo-Json -InputObject @($out) -Depth 3 -Compress)
+} catch { Write-Output ('{"error":' + (ConvertTo-Json ([string]$_.Exception.Message)) + '}') }
+`;
+
+function runPowerShell(script, timeoutMs) {
+  return new Promise((resolve, reject) => {
+    if (process.platform !== 'win32') return reject(new Error('La synchronisation Outlook (COM) ne fonctionne que sous Windows.'));
+    const enc = Buffer.from(script, 'utf16le').toString('base64');
+    execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', enc],
+      { windowsHide: true, timeout: timeoutMs || 90000, maxBuffer: 50 * 1024 * 1024, encoding: 'utf8' },
+      (err, stdout, stderr) => {
+        if (err) return reject(new Error(stderr || err.message));
+        resolve(stdout);
+      });
+  });
+}
+
+function localISO(d) { return localISODate(d) + 'T' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') + ':00'; }
+
+function parseICSDate(v, params) {
+  if (!v) return null;
+  const allDay = /VALUE=DATE(?!-)/.test(params || '') || /^\d{8}$/.test(v);
+  const m = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})?(Z)?)?/.exec(v);
+  if (!m) return null;
+  let d;
+  if (m[7]) d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0)));
+  else d = new Date(+m[1], +m[2] - 1, +m[3], +(m[4] || 0), +(m[5] || 0), +(m[6] || 0));
+  return { date: d, allDay };
+}
+
+function parseICS(text, from, to) {
+  const lines = text.replace(/\r\n[ \t]/g, '').replace(/\n[ \t]/g, '').split(/\r?\n/);
+  const events = [];
+  let cur = null;
+  const unesc = (s) => String(s || '').replace(/\\n/gi, ' ').replace(/\\,/g, ',').replace(/\\;/g, ';').replace(/\\\\/g, '\\');
+  for (const line of lines) {
+    if (line === 'BEGIN:VEVENT') { cur = {}; continue; }
+    if (line === 'END:VEVENT') { if (cur) events.push(cur); cur = null; continue; }
+    if (!cur) continue;
+    const i = line.indexOf(':'); if (i < 0) continue;
+    const left = line.slice(0, i); const value = line.slice(i + 1);
+    const [name, ...params] = left.split(';');
+    cur[name.toUpperCase()] = { value, params: params.join(';') };
+  }
+  const out = [];
+  const DAY = 86400000;
+  for (const e of events) {
+    const s = parseICSDate(e.DTSTART && e.DTSTART.value, e.DTSTART && e.DTSTART.params);
+    if (!s) continue;
+    let en = parseICSDate(e.DTEND && e.DTEND.value, e.DTEND && e.DTEND.params);
+    const dur = en ? en.date - s.date : (s.allDay ? DAY : 3600000);
+    const base = { subject: unesc(e.SUMMARY && e.SUMMARY.value), location: unesc(e.LOCATION && e.LOCATION.value), allDay: s.allDay, busy: 2 };
+    const uidv = (e.UID && e.UID.value) || uid();
+    const push = (start) => {
+      if (start < from || start > to) return;
+      const end = new Date(+start + dur);
+      out.push({ ...base, id: uidv.slice(-24) + '_' + localISO(start).replace(/\D/g, '').slice(0, 12), start: localISO(start), end: localISO(end) });
+    };
+    // Récurrences simples (DAILY / WEEKLY / MONTHLY avec INTERVAL, COUNT, UNTIL, BYDAY hebdo)
+    const rr = e.RRULE && e.RRULE.value;
+    if (!rr) { push(s.date); continue; }
+    const R = Object.fromEntries(rr.split(';').map((p) => p.split('=')));
+    const interval = +(R.INTERVAL || 1);
+    const count = R.COUNT ? +R.COUNT : Infinity;
+    const until = R.UNTIL ? (parseICSDate(R.UNTIL) || {}).date : null;
+    const ex = new Set();
+    if (e.EXDATE) e.EXDATE.value.split(',').forEach((v) => { const d = parseICSDate(v); if (d) ex.add(localISO(d.date)); });
+    const days = ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'];
+    let n = 0; let cursor = new Date(s.date); let guard = 0;
+    while (n < count && guard++ < 3000) {
+      if (until && cursor > until) break;
+      if (cursor > to) break;
+      if (R.FREQ === 'WEEKLY' && R.BYDAY) {
+        const weekStart = new Date(cursor); weekStart.setDate(weekStart.getDate() - weekStart.getDay());
+        for (let k = 0; k < 7; k++) {
+          const d = new Date(weekStart); d.setDate(d.getDate() + k);
+          d.setHours(s.date.getHours(), s.date.getMinutes(), 0, 0);
+          if (d < s.date || !R.BYDAY.split(',').some((b) => b.slice(-2) === days[d.getDay()])) continue;
+          if (until && d > until) break;
+          if (n >= count) break;
+          n++; if (!ex.has(localISO(d))) push(d);
+        }
+        cursor.setDate(cursor.getDate() + 7 * interval);
+        continue;
+      }
+      n++; if (!ex.has(localISO(cursor))) push(new Date(cursor));
+      if (R.FREQ === 'DAILY') cursor.setDate(cursor.getDate() + interval);
+      else if (R.FREQ === 'WEEKLY') cursor.setDate(cursor.getDate() + 7 * interval);
+      else if (R.FREQ === 'MONTHLY') cursor.setMonth(cursor.getMonth() + interval);
+      else if (R.FREQ === 'YEARLY') cursor.setFullYear(cursor.getFullYear() + interval);
+      else break;
+    }
+  }
+  return out;
+}
+
+let syncing = false;
+async function syncOutlook() {
+  const o = db.settings.outlook;
+  if (!o.enabled) return { ok: false, error: 'Synchronisation Outlook désactivée (voir Configuration).' };
+  if (syncing) return { ok: false, error: 'Synchronisation déjà en cours…' };
+  syncing = true;
+  try {
+    const past = Math.max(0, Number(o.daysPast) || 7), ahead = Math.max(1, Number(o.daysAhead) || 60);
+    const from = new Date(); from.setHours(0, 0, 0, 0); from.setDate(from.getDate() - past);
+    const to = new Date(); to.setHours(23, 59, 59, 0); to.setDate(to.getDate() + ahead);
+    let list;
+    if (o.method === 'ics') {
+      if (!o.icsUrl) throw new Error('Aucune adresse ICS renseignée.');
+      const url = o.icsUrl.trim().replace(/^webcal:\/\//i, 'https://');
+      const res = await net.fetch(url);
+      if (!res.ok) throw new Error('Téléchargement ICS impossible (HTTP ' + res.status + ')');
+      list = parseICS(await res.text(), from, to);
+    } else {
+      const out = await runPowerShell(OUTLOOK_PS.replace('__PAST__', String(past)).replace('__AHEAD__', String(ahead)));
+      const txt = out.trim().split(/\r?\n/).filter(Boolean).pop() || '[]';
+      const parsed = JSON.parse(txt);
+      if (parsed && parsed.error) {
+        throw new Error(parsed.error === 'OUTLOOK_INDISPONIBLE'
+          ? 'Outlook classique introuvable. Le « nouvel Outlook » ne permet pas l\'accès direct : utilisez la méthode « Lien ICS » dans la configuration.'
+          : parsed.error);
+      }
+      list = Array.isArray(parsed) ? parsed : [parsed];
+    }
+    list = list.filter((m) => m && m.start).sort((a, b) => a.start.localeCompare(b.start));
+    db.meetings = list;
+    o.lastSync = new Date().toISOString();
+    o.lastError = null;
+    let extra = '';
+    if (o.method !== 'ics' && o.flagged && o.flagged.enabled) {
+      const fr = await syncFlaggedMails();
+      extra += fr.ok ? ` · ${fr.added} mail(s) signalé(s) ajouté(s)` : ' · Mails : ' + fr.error;
+    }
+    if (o.method !== 'ics' && o.push && o.push.enabled) {
+      const pr = await pushToOutlook();
+      extra += pr.ok ? ` · ${pr.changed} échéance(s) envoyée(s)` : ' · Envoi : ' + pr.error;
+    }
+    saveData();
+    return { ok: true, count: list.length, extra };
+  } catch (e) {
+    o.lastError = String(e.message || e);
+    saveData();
+    return { ok: false, error: o.lastError };
+  } finally { syncing = false; }
+}
+
+// ---- Mails signalés (drapeau) → tâches
+const FLAGGED_PS = `
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+try { $ol = New-Object -ComObject Outlook.Application } catch { Write-Output '{"error":"OUTLOOK_INDISPONIBLE"}'; exit 0 }
+try {
+  $ns = $ol.GetNamespace('MAPI')
+  $todo = $ns.GetDefaultFolder(28)
+  $out = New-Object System.Collections.ArrayList
+  foreach ($it in $todo.Items) {
+    try {
+      if ($it.Class -ne 43) { continue }
+      if ($it.FlagStatus -eq 1) { continue }
+      if (-not ($it.IsMarkedAsTask -or $it.FlagStatus -eq 2)) { continue }
+      $due = ''
+      try { if ($it.TaskDueDate.Year -lt 4000) { $due = $it.TaskDueDate.ToString('yyyy-MM-dd') } } catch {}
+      $sender = ''
+      try { $sender = [string]$it.SenderName } catch {}
+      [void]$out.Add([pscustomobject]@{ id = [string]$it.EntryID; subject = [string]$it.Subject; received = $it.ReceivedTime.ToString('yyyy-MM-ddTHH:mm'); due = $due; sender = $sender })
+      if ($out.Count -ge 500) { break }
+    } catch {}
+  }
+  Write-Output (ConvertTo-Json -InputObject @($out) -Depth 3 -Compress)
+} catch { Write-Output ('{"error":' + (ConvertTo-Json ([string]$_.Exception.Message)) + '}') }
+`;
+function parsePsJson(out) {
+  const txt = out.trim().split(/\r?\n/).filter(Boolean).pop() || '[]';
+  const parsed = JSON.parse(txt);
+  if (parsed && parsed.error) throw new Error(parsed.error === 'OUTLOOK_INDISPONIBLE' ? 'Outlook classique introuvable sur ce PC.' : parsed.error);
+  return parsed;
+}
+async function syncFlaggedMails() {
+  const f = db.settings.outlook.flagged;
+  try {
+    let list = parsePsJson(await runPowerShell(FLAGGED_PS));
+    list = Array.isArray(list) ? list : [list];
+    db.mailMap = db.mailMap || {};
+    const seen = new Set();
+    let added = 0;
+    for (const m of list) {
+      seen.add(m.id);
+      if (db.mailMap[m.id] && db.tasks.some((t) => t.id === db.mailMap[m.id])) continue;
+      const t = {
+        id: U.uid(), title: m.subject || '(mail sans objet)', description: `📧 Mail${m.sender ? ' de ' + m.sender : ''} reçu le ${m.received.replace('T', ' à ')}`,
+        theme: f.theme || '', start: m.received.slice(0, 10), deadline: m.due || '', progress: 0, done: false, archived: false, priority: 0, tags: ['mail'],
+        createdAt: new Date().toISOString(), source: 'mail', mailId: m.id
+      };
+      db.tasks.push(t); db.mailMap[m.id] = t.id; added++;
+    }
+    // drapeau retiré / terminé dans Outlook → tâche terminée
+    if (f.closeWhenUnflagged) {
+      for (const [mid, tid] of Object.entries(db.mailMap)) {
+        if (seen.has(mid)) continue;
+        const t = db.tasks.find((x) => x.id === tid);
+        if (t && !t.done) { t.done = true; t.progress = 100; t.doneAt = new Date().toISOString(); }
+        delete db.mailMap[mid];
+      }
+    }
+    f.lastCount = list.length;
+    return { ok: true, added };
+  } catch (e) { return { ok: false, error: String(e.message || e) }; }
+}
+const psStr = (v) => "'" + String(v ?? '').replace(/'/g, "''") + "'";
+function outlookItemScript(id, action) {
+  return `
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+try {
+  $ol = New-Object -ComObject Outlook.Application
+  $it = $ol.GetNamespace('MAPI').GetItemFromID(${psStr(id)})
+  ${action}
+  Write-Output '{"ok":true}'
+} catch { Write-Output ('{"error":' + (ConvertTo-Json ([string]$_.Exception.Message)) + '}') }`;
+}
+async function openMail(id) {
+  try { parsePsJson(await runPowerShell(outlookItemScript(id, '$it.Display()'))); return { ok: true }; } catch (e) { return { ok: false, error: e.message }; }
+}
+// Une tâche issue d'un mail est terminée → drapeau « terminé » dans Outlook
+function onTasksCompleted(tasks) {
+  const f = db.settings.outlook.flagged;
+  if (!f || !f.enabled || !f.markDone || process.platform !== 'win32') return;
+  for (const t of tasks) {
+    if (!t.mailId) continue;
+    runPowerShell(outlookItemScript(t.mailId, 'try { $it.FlagStatus = 1; $it.Save() } catch { $it.ClearTaskFlag(); $it.Save() }')).catch(() => {});
+    if (db.mailMap) delete db.mailMap[t.mailId];
+  }
+}
+
+// ---- Envoi des échéances dans le calendrier Outlook (catégorie « Mes Tâches »)
+async function pushToOutlook() {
+  const p = db.settings.outlook.push;
+  db.outlookMap = db.outlookMap || {}; db.outlookHash = db.outlookHash || {};
+  const want = db.tasks.filter((t) => !t.archived && t.deadline && (!p.onlyActive || !t.done));
+  const upserts = [];
+  for (const t of want) {
+    const allDay = !/T\d{2}:\d{2}/.test(t.deadline);
+    const it = { id: t.id, entry: db.outlookMap[t.id] || '', subject: (t.milestone ? '◆ ' : '📌 ') + t.title + (t.done ? ' ✔' : ''), date: t.deadline.slice(0, 10), time: allDay ? '' : t.deadline.slice(11, 16), body: (t.description || '') + ((t.assignees || []).length ? '\nResponsable(s) : ' + t.assignees.map((id) => ((db.settings.team || []).find((m) => m.id === id) || {}).name).filter(Boolean).join(', ') : '') + '\n\nAvancement : ' + (t.progress || 0) + ' %\n(Créé par Mes Tâches)' };
+    const h = JSON.stringify(it);
+    if (db.outlookHash[t.id] !== h) upserts.push({ ...it, hash: h });
+  }
+  const wantIds = new Set(want.map((t) => t.id));
+  const deletes = Object.entries(db.outlookMap).filter(([tid]) => !wantIds.has(tid)).map(([tid, entry]) => ({ id: tid, entry }));
+  if (!upserts.length && !deletes.length) { p.lastPush = new Date().toISOString(); p.lastError = null; return { ok: true, changed: 0 }; }
+  const tmp = path.join(BASE_DIR, 'cache', 'outlook-push.json');
+  fs.mkdirSync(path.dirname(tmp), { recursive: true });
+  fs.writeFileSync(tmp, JSON.stringify({ upserts, deletes }), 'utf8');
+  const script = `
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+try { $ol = New-Object -ComObject Outlook.Application } catch { Write-Output '{"error":"OUTLOOK_INDISPONIBLE"}'; exit 0 }
+try {
+  $ns = $ol.GetNamespace('MAPI')
+  $job = Get-Content -Raw -Encoding UTF8 ${psStr(tmp)} | ConvertFrom-Json
+  $res = @{}
+  foreach ($d in @($job.deletes)) { if ($d -and $d.entry) { try { $ns.GetItemFromID($d.entry).Delete() } catch {} } }
+  foreach ($u in @($job.upserts)) {
+    if (-not $u) { continue }
+    $a = $null
+    if ($u.entry) { try { $a = $ns.GetItemFromID($u.entry) } catch { $a = $null } }
+    if (-not $a) { $a = $ol.CreateItem(1) }
+    $a.Subject = $u.subject
+    $a.Body = $u.body
+    if ($u.time) { $a.AllDayEvent = $false; $a.Start = [datetime]::ParseExact($u.date + ' ' + $u.time, 'yyyy-MM-dd HH:mm', $null); $a.Duration = 30 }
+    else { $a.Start = [datetime]::ParseExact($u.date, 'yyyy-MM-dd', $null); $a.AllDayEvent = $true }
+    $a.BusyStatus = 0
+    $a.ReminderSet = $false
+    $a.Categories = 'Mes Tâches'
+    $a.Save()
+    $res[$u.id] = [string]$a.EntryID
+  }
+  Write-Output (ConvertTo-Json -InputObject $res -Compress)
+} catch { Write-Output ('{"error":' + (ConvertTo-Json ([string]$_.Exception.Message)) + '}') }
+`;
+  try {
+    const res = parsePsJson(await runPowerShell(script, 180000)) || {};
+    for (const d of deletes) { delete db.outlookMap[d.id]; delete db.outlookHash[d.id]; }
+    for (const u of upserts) if (res[u.id]) { db.outlookMap[u.id] = res[u.id]; db.outlookHash[u.id] = u.hash; }
+    p.lastPush = new Date().toISOString(); p.lastError = null; saveData();
+    return { ok: true, changed: upserts.length + deletes.length };
+  } catch (e) { p.lastError = String(e.message || e); saveData(); return { ok: false, error: p.lastError }; }
+  finally { try { fs.unlinkSync(tmp); } catch (_) { /* ignore */ } }
+}
+let pushTimer = null;
+function schedulePush() {
+  const o = db.settings.outlook;
+  if (!o.enabled || o.method === 'ics' || !o.push || !o.push.enabled || process.platform !== 'win32') return;
+  clearTimeout(pushTimer);
+  pushTimer = setTimeout(() => pushToOutlook().then(broadcast), 15000);
+}
+
+// ---- Export ICS des échéances (importable dans n'importe quel agenda)
+function buildICS() {
+  const esc = (v) => String(v || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n');
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
+  const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Mes Taches//FR', 'CALSCALE:GREGORIAN', 'X-WR-CALNAME:Mes Tâches'];
+  for (const t of db.tasks) {
+    if (t.archived || !t.deadline) continue;
+    const d = t.deadline.slice(0, 10).replace(/-/g, '');
+    lines.push('BEGIN:VEVENT', 'UID:' + t.id + '@mestaches', 'DTSTAMP:' + stamp);
+    if (/T\d{2}:\d{2}/.test(t.deadline)) {
+      const tm = t.deadline.slice(11, 16).replace(':', '') + '00';
+      lines.push('DTSTART:' + d + 'T' + tm, 'DURATION:PT30M');
+    } else {
+      const nx = U.iso(U.addDays(U.parse(t.deadline), 1)).replace(/-/g, '');
+      lines.push('DTSTART;VALUE=DATE:' + d, 'DTEND;VALUE=DATE:' + nx);
+    }
+    lines.push('SUMMARY:' + esc((t.milestone ? '◆ ' : '📌 ') + t.title + (t.done ? ' ✔' : '')), 'DESCRIPTION:' + esc((t.description || '') + '\nAvancement : ' + (t.progress || 0) + ' %'), 'CATEGORIES:Mes Tâches', 'TRANSP:TRANSPARENT', 'END:VEVENT');
+  }
+  lines.push('END:VCALENDAR');
+  return lines.join('\r\n');
+}
+
+let outlookTimer = null;
+function scheduleOutlook() {
+  clearInterval(outlookTimer);
+  const o = db.settings.outlook;
+  if (!o.enabled) return;
+  const min = Math.max(5, Number(o.autoSyncMinutes) || 30);
+  outlookTimer = setInterval(() => syncOutlook().then(broadcast), min * 60000);
+}
+
+// ---------------------------------------------------------------- Excel
+function excelSerialToISO(n) {
+  const d = XLSX.SSF.parse_date_code(Math.round(n * 1440) / 1440);
+  if (!d) return '';
+  const p = (x) => String(x).padStart(2, '0');
+  const base = `${d.y}-${p(d.m)}-${p(d.d)}`;
+  return (d.H || d.M) ? `${base}T${p(d.H)}:${p(d.M)}` : base;
+}
+
+function readWorkbook(file) {
+  const wb = XLSX.read(fs.readFileSync(file), { type: 'buffer', cellDates: false, cellNF: true, raw: true });
+  const sheets = wb.SheetNames.map((name) => {
+    const ws = wb.Sheets[name];
+    const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '', blankrows: false });
+    // détection de la ligne d'en-tête : première ligne avec au moins 2 cellules texte
+    let hi = rows.findIndex((r) => r.filter((c) => typeof c === 'string' && c.trim()).length >= 2);
+    if (hi < 0) hi = 0;
+    const headers = (rows[hi] || []).map((h, i) => String(h || '').trim() || `Colonne ${i + 1}`);
+    // repérer les cellules au format date pour convertir les numéros de série
+    const range = XLSX.utils.decode_range(ws['!ref'] || 'A1');
+    const dateCols = new Set();
+    for (let c = range.s.c; c <= range.e.c; c++) {
+      for (let r = range.s.r + hi + 1; r <= Math.min(range.e.r, range.s.r + hi + 30); r++) {
+        const cell = ws[XLSX.utils.encode_cell({ r, c })];
+        if (cell && cell.t === 'n' && cell.z && XLSX.SSF.is_date(cell.z)) { dateCols.add(c - range.s.c); break; }
+      }
+    }
+    const data = rows.slice(hi + 1).map((r) => {
+      const o = {};
+      headers.forEach((h, i) => {
+        let v = r[i];
+        if (typeof v === 'number' && dateCols.has(i)) v = excelSerialToISO(v);
+        o[h] = v;
+      });
+      return o;
+    }).filter((o) => Object.values(o).some((v) => String(v).trim() !== ''));
+    return { name, headers, rows: data, dateCols: [...dateCols].map((i) => headers[i]) };
+  });
+  return { file: path.basename(file), sheets };
+}
+
+function writeTemplate(file) {
+  const c = db.settings.excel.columns;
+  const today = new Date();
+  const d = (n) => { const x = new Date(today); x.setDate(x.getDate() + n); return x; };
+  const rows = [
+    [c.title, c.start, c.deadline, c.progress, c.description, c.theme, 'Responsable', 'Tâche parente'],
+    ['Préparer le rapport mensuel', d(0), d(5), 0.25, 'Chiffres + synthèse', 'Travail', 'Marie Dupont', ''],
+    ['Collecter les chiffres', d(0), d(2), 0.5, '', 'Travail', 'Paul Martin', 'Préparer le rapport mensuel'],
+    ['Rédiger la synthèse', d(2), d(5), 0, '', 'Travail', 'Marie Dupont', 'Préparer le rapport mensuel'],
+    ['Renouveler le contrat', d(2), d(14), 0, '', 'Administratif', 'Paul Martin', ''],
+    ['Réunion bilan équipe', d(7), d(7), 0, 'Salle B', 'Travail', 'Marie Dupont, Paul Martin', '']
+  ];
+  const ws = XLSX.utils.aoa_to_sheet(rows, { cellDates: true });
+  for (let r = 1; r < rows.length; r++) {
+    for (const col of [1, 2]) { const ref = XLSX.utils.encode_cell({ r, c: col }); if (ws[ref]) ws[ref].z = 'dd/mm/yyyy'; }
+    const pr = XLSX.utils.encode_cell({ r, c: 3 }); if (ws[pr]) ws[pr].z = '0%';
+  }
+  ws['!cols'] = [{ wch: 34 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 30 }, { wch: 16 }, { wch: 26 }, { wch: 30 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Tâches');
+  XLSX.writeFile(wb, file);
+}
+
+function exportTasksXlsx(file) {
+  const themes = Object.fromEntries(db.settings.themes.map((t) => [t.id, t.name]));
+  const people = Object.fromEntries((db.settings.team || []).map((m) => [m.id, m.name]));
+  const titles = Object.fromEntries(db.tasks.map((t) => [t.id, t.title]));
+  const rows = [['Tâche', 'Tâche parente', 'Responsable(s)', 'Début', 'Échéance', 'Avancement', 'Statut', 'Thème', 'Priorité', 'Description', 'Archivée']];
+  // ordre : chaque tâche principale suivie de ses sous-tâches
+  const ordered = [];
+  for (const t of db.tasks.filter((x) => !x.parentId || !titles[x.parentId])) { ordered.push(t); ordered.push(...db.tasks.filter((k) => k.parentId === t.id)); }
+  for (const t of ordered) {
+    rows.push([t.title, t.parentId ? titles[t.parentId] || '' : '', (t.assignees || []).map((id) => people[id]).filter(Boolean).join(', '), t.start ? parseLocalDate(t.start) : '', t.deadline ? parseLocalDate(t.deadline) : '', (t.progress || 0) / 100,
+      t.done ? 'Terminée' : 'En cours', themes[t.theme] || '', ['', 'Basse', 'Moyenne', 'Haute'][t.priority || 0], t.description || '', t.archived ? 'Oui' : 'Non']);
+  }
+  const ws = XLSX.utils.aoa_to_sheet(rows, { cellDates: true });
+  for (let r = 1; r < rows.length; r++) {
+    for (const col of [3, 4]) { const ref = XLSX.utils.encode_cell({ r, c: col }); if (ws[ref] && ws[ref].t === 'd') ws[ref].z = 'dd/mm/yyyy'; }
+    const pr = XLSX.utils.encode_cell({ r, c: 5 }); if (ws[pr]) ws[pr].z = '0%';
+  }
+  ws['!cols'] = [{ wch: 40 }, { wch: 30 }, { wch: 24 }, { wch: 12 }, { wch: 12 }, { wch: 11 }, { wch: 10 }, { wch: 16 }, { wch: 9 }, { wch: 40 }, { wch: 9 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Tâches');
+  XLSX.writeFile(wb, file);
+}
+
+// ---------------------------------------------------------------- Liens
+function expandEnv(p) {
+  return String(p || '').replace(/%([^%]+)%/g, (m, n) => process.env[n] ?? process.env[n.toUpperCase()] ?? m);
+}
+function openExternalSafe(url) {
+  try {
+    const u = new URL(url);
+    if (['http:', 'https:', 'mailto:', 'tel:', 'msteams:', 'ms-outlook:', 'onenote:'].includes(u.protocol)) return shell.openExternal(url);
+  } catch (e) { /* ignore */ }
+  return Promise.resolve();
+}
+async function openLink(link) {
+  const target = expandEnv(link.target).trim();
+  if (!target) return { ok: false, error: 'Cible vide' };
+  if (link.type === 'web' || /^[a-z][a-z0-9+.-]*:\/\//i.test(target) || /^mailto:/i.test(target)) {
+    const url = /^[a-z][a-z0-9+.-]*:/i.test(target) ? target : 'https://' + target;
+    await openExternalSafe(url);
+    return { ok: true };
+  }
+  if (link.type === 'appli' && !/[\\/]/.test(target) && process.platform === 'win32') {
+    // commande simple (calc.exe, notepad, ...) — lancée via le shell Windows
+    return new Promise((resolve) => {
+      execFile('cmd.exe', ['/c', 'start', '""', target], { windowsHide: true }, (err) => resolve(err ? { ok: false, error: err.message } : { ok: true }));
+    });
+  }
+  const err = await shell.openPath(target);
+  return err ? { ok: false, error: err } : { ok: true };
+}
+
+// ---------------------------------------------------------------- Démarrage auto
+function applyAutoStart() {
+  if (process.platform !== 'win32') return;
+  const exe = PORTABLE_FILE || process.execPath;
+  try {
+    app.setLoginItemSettings({ openAtLogin: !!db.settings.general.startWithWindows, path: exe, args: ['--hidden'] });
+  } catch (e) { /* ignore */ }
+}
+
+// ---------------------------------------------------------------- Ajout rapide (raccourci global)
+let quickWin = null;
+let shortcutStatus = { ok: false, shortcut: '', error: '' };
+function showQuickAdd() {
+  const wa = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea;
+  if (!quickWin || quickWin.isDestroyed()) {
+    quickWin = new BrowserWindow({
+      width: 620, height: 210, x: Math.round(wa.x + (wa.width - 620) / 2), y: wa.y + Math.round(wa.height * 0.18),
+      frame: false, resizable: false, alwaysOnTop: true, skipTaskbar: true, show: false, transparent: false,
+      backgroundColor: '#0f172a', icon: ICON, webPreferences: webPrefs()
+    });
+    quickWin.loadFile(path.join(__dirname, 'renderer', 'quickadd.html'));
+    quickWin.on('blur', () => { if (quickWin && !quickWin.isDestroyed()) quickWin.hide(); });
+    quickWin.once('ready-to-show', () => { quickWin.show(); quickWin.focus(); });
+  } else {
+    quickWin.setPosition(Math.round(wa.x + (wa.width - 620) / 2), wa.y + Math.round(wa.height * 0.18));
+    quickWin.webContents.send('quick:reset', publicData().settings);
+    quickWin.show(); quickWin.focus();
+  }
+}
+function registerShortcut() {
+  const q = db.settings.quickAdd || {};
+  globalShortcut.unregisterAll();
+  shortcutStatus = { ok: false, shortcut: q.shortcut || '', error: '' };
+  if (!q.enabled || !q.shortcut) return;
+  try {
+    const ok = globalShortcut.register(q.shortcut, showQuickAdd);
+    shortcutStatus.ok = ok;
+    if (!ok) shortcutStatus.error = 'Raccourci déjà utilisé par un autre programme';
+  } catch (e) { shortcutStatus.error = 'Raccourci invalide'; }
+}
+
+// ---------------------------------------------------------------- Export du Gantt (PDF / PNG / impression)
+async function exportGantt({ html, width, height, kind, title }) {
+  const css = fs.readFileSync(path.join(__dirname, 'renderer', 'styles.css'), 'utf8');
+  const doc = `<!DOCTYPE html><html lang="fr" data-theme="light"><head><meta charset="utf-8"><title>${String(title || 'Planning').replace(/</g, '')}</title><style>${css}</style>
+<style>html,body{height:auto;overflow:visible;background:#fff}body{display:block;padding:0;margin:0}.export-head{padding:14px 18px 8px;font:600 18px 'Segoe UI',sans-serif;color:#172033;display:flex;justify-content:space-between}.export-head small{font-weight:400;color:#66748f;font-size:12px}.gantt{overflow:visible!important}.g-corner,.g-label,.g-weeks,.g-days{position:static!important}</style></head>
+<body>${html}</body></html>`;
+  const file = path.join(BASE_DIR, 'cache', 'export-gantt.html');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, doc, 'utf8');
+  const w = Math.min(16000, Math.max(400, Math.ceil(width))), h = Math.min(16000, Math.max(300, Math.ceil(height)));
+  const win = new BrowserWindow({ width: w, height: h, show: false, useContentSize: true, webPreferences: { offscreen: true, sandbox: true, contextIsolation: true } });
+  try {
+    await win.loadFile(file);
+    await new Promise((r) => setTimeout(r, 400));
+    const name = 'Planning_' + localISODate(new Date());
+    if (process.env.MT_SHOT && kind !== 'print') {
+      const f = path.join(process.env.MT_SHOT, 'export-gantt.' + kind);
+      if (kind === 'png') fs.writeFileSync(f, (await win.webContents.capturePage({ x: 0, y: 0, width: w, height: h })).toPNG());
+      else fs.writeFileSync(f, await win.webContents.printToPDF({ printBackground: true, pageSize: { width: w / 96, height: h / 96 }, margins: { marginType: 'none' } }));
+      console.log('TEST export', kind, w, h, fs.statSync(f).size);
+      return true;
+    }
+    if (kind === 'png') {
+      const img = await win.webContents.capturePage({ x: 0, y: 0, width: w, height: h });
+      const r = await dialog.showSaveDialog(mainWin, { title: 'Enregistrer l\'image du planning', defaultPath: name + '.png', filters: [{ name: 'Image PNG', extensions: ['png'] }] });
+      if (r.canceled || !r.filePath) return false;
+      fs.writeFileSync(r.filePath, img.toPNG()); shell.showItemInFolder(r.filePath); return true;
+    }
+    const pdf = await win.webContents.printToPDF({ printBackground: true, pageSize: { width: w / 96, height: h / 96 }, margins: { marginType: 'none' }, preferCSSPageSize: false });
+    if (kind === 'print') {
+      const tmp = path.join(app.getPath('temp'), name + '-' + Date.now() + '.pdf');
+      fs.writeFileSync(tmp, pdf); shell.openPath(tmp); return true;
+    }
+    const r = await dialog.showSaveDialog(mainWin, { title: 'Enregistrer le planning en PDF', defaultPath: name + '.pdf', filters: [{ name: 'PDF', extensions: ['pdf'] }] });
+    if (r.canceled || !r.filePath) return false;
+    fs.writeFileSync(r.filePath, pdf); shell.showItemInFolder(r.filePath); return true;
+  } finally { win.destroy(); }
+}
+
+// ---------------------------------------------------------------- Aide (fenêtre type .chm + guide PDF)
+let helpWin = null;
+function openHelp(page) {
+  if (helpWin && !helpWin.isDestroyed()) {
+    helpWin.webContents.send('help:page', page || 'accueil');
+    if (helpWin.isMinimized()) helpWin.restore();
+    helpWin.show(); helpWin.focus(); return;
+  }
+  const wa = screen.getPrimaryDisplay().workArea;
+  helpWin = new BrowserWindow({
+    width: Math.min(1180, wa.width - 60), height: Math.min(820, wa.height - 60), minWidth: 720, minHeight: 480,
+    title: 'Aide — Mes Tâches', icon: ICON, show: false, autoHideMenuBar: true, backgroundColor: '#f3f5f9', webPreferences: webPrefs()
+  });
+  helpWin.removeMenu();
+  helpWin.loadFile(path.join(__dirname, 'renderer', 'help', 'help.html'), { hash: 'page=' + (page || 'accueil') });
+  helpWin.once('ready-to-show', () => helpWin.show());
+  helpWin.on('closed', () => { helpWin = null; });
+  helpWin.webContents.setWindowOpenHandler(({ url }) => { openExternalSafe(url); return { action: 'deny' }; });
+}
+function buildGuideHTML() {
+  const HELP = require('./renderer/help/content.js');
+  const imgBase = require('url').pathToFileURL(path.join(__dirname, 'renderer', 'help', 'img')).href;
+  const css = fs.readFileSync(path.join(__dirname, 'renderer', 'styles.css'), 'utf8') + '\n' + fs.readFileSync(path.join(__dirname, 'renderer', 'help', 'help.css'), 'utf8');
+  const depth = (p) => { let d = 0; let x = p; while (x && x.parent) { d++; x = HELP.byId[x.parent]; } return d; };
+  const toc = HELP.order.map((id) => { const p = HELP.byId[id]; return `<div class="gtoc d${depth(p)}"><a href="#${id}">${p.title}</a></div>`; }).join('');
+  const body = HELP.order.map((id) => {
+    const p = HELP.byId[id];
+    const lvl = depth(p) === 0 ? 'part' : 'chap';
+    return `<section class="gsec ${lvl}" id="${id}"><h1>${p.title}</h1>${HELP.render(p.html, 'pdf', imgBase)}</section>`;
+  }).join('');
+  const date = new Date().toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+  return `<!DOCTYPE html><html lang="fr" data-theme="light"><head><meta charset="utf-8"><title>Guide utilisateur — Mes Tâches</title><style>${css}</style><style>
+  html,body{height:auto;overflow:visible;background:#fff;display:block}
+  body{font-size:11pt}
+  .cover{height:250mm;display:flex;flex-direction:column;justify-content:center;align-items:flex-start;padding:0 18mm;page-break-after:always;background:linear-gradient(160deg,#eef3ff,#fff 60%)}
+  .cover img{width:90px;height:90px;margin-bottom:24px}
+  .cover h1{font-size:40pt;margin:0;color:#172033}.cover h2{font-size:18pt;font-weight:400;color:#475569;margin:10px 0 40px;border:0}
+  .cover p{color:#66748f}
+  .gtocw{page-break-after:always;padding:0 4mm}.gtocw h1{font-size:22pt}
+  .gtoc{padding:3px 0;border-bottom:1px dotted #cbd5e1}.gtoc a{color:#172033;text-decoration:none;border:0}
+  .gtoc.d0{font-weight:700;margin-top:10px;font-size:12pt}.gtoc.d1{padding-left:16px}.gtoc.d2{padding-left:32px;font-size:10pt}
+  .gsec{padding:0 4mm}.gsec.part{page-break-before:always}.gsec.part h1{font-size:24pt;color:#2563eb;border-bottom:3px solid #2563eb;padding-bottom:6px}
+  .gsec.chap{page-break-before:always}.gsec.chap h1{font-size:18pt}
+  .doc figure img,.gsec figure img{max-width:100%;max-height:120mm;border:1px solid #d3dbe8;border-radius:6px}
+  .gsec figure.small img{max-width:70mm}
+  .gsec table,.gsec figure,.gsec details,.gsec .tip,.gsec .warn{page-break-inside:avoid}
+  .gsec details>*{display:block}
+  </style></head><body>
+  <div class="cover"><img src="${require('url').pathToFileURL(path.join(__dirname, 'assets', 'icon.png')).href}"><h1>Mes Tâches</h1><h2>Guide utilisateur</h2><p>Version ${app.getVersion()} — ${date}</p></div>
+  <div class="gtocw"><h1>Sommaire</h1>${toc}</div>
+  <div class="doc">${body}</div></body></html>`;
+}
+async function makeGuidePDF() {
+  const file = path.join(BASE_DIR, 'cache', 'guide.html');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, buildGuideHTML().replace(/<details>/g, '<details open>'), 'utf8');
+  const win = new BrowserWindow({ show: false, width: 1000, height: 1400, webPreferences: { sandbox: true, contextIsolation: true } });
+  try {
+    await win.loadFile(file);
+    await new Promise((r) => setTimeout(r, 500));
+    return await win.webContents.printToPDF({
+      printBackground: true, pageSize: 'A4', margins: { top: 0.6, bottom: 0.7, left: 0.6, right: 0.6 },
+      displayHeaderFooter: true, headerTemplate: '<div></div>',
+      footerTemplate: '<div style="width:100%;font-size:8px;color:#94a3b8;padding:0 14mm;display:flex;justify-content:space-between;font-family:Segoe UI,sans-serif"><span>Mes Tâches — Guide utilisateur</span><span><span class="pageNumber"></span> / <span class="totalPages"></span></span></div>'
+    });
+  } finally { win.destroy(); }
+}
+ipcMain.on('help:open', (_e, page) => openHelp(page));
+ipcMain.on('help:close', () => { if (helpWin && !helpWin.isDestroyed()) helpWin.close(); });
+ipcMain.handle('help:pdf', async () => {
+  const r = await dialog.showSaveDialog(helpWin || mainWin, { title: 'Enregistrer le guide utilisateur', defaultPath: 'Guide_utilisateur_Mes_Taches.pdf', filters: [{ name: 'PDF', extensions: ['pdf'] }] });
+  if (r.canceled || !r.filePath) return false;
+  fs.writeFileSync(r.filePath, await makeGuidePDF()); shell.openPath(r.filePath); return true;
+});
+
+// ---------------------------------------------------------------- IPC
+ipcMain.handle('data:get', () => publicData());
+ipcMain.handle('data:save', (_e, payload) => {
+  if (!payload || typeof payload !== 'object') return false;
+  const prevSettings = JSON.stringify(db.settings);
+  const wasDone = new Set(db.tasks.filter((t) => t.done).map((t) => t.id));
+  if (Array.isArray(payload.tasks)) {
+    db.tasks = payload.tasks;
+    onTasksCompleted(db.tasks.filter((t) => t.done && !wasDone.has(t.id)));
+    schedulePush();
+  }
+  if (Array.isArray(payload.links)) db.links = payload.links;
+  if (payload.settings && typeof payload.settings === 'object') db.settings = deepMerge(defaultData().settings, payload.settings);
+  saveData();
+  if (prevSettings !== JSON.stringify(db.settings)) { applyAutoStart(); scheduleOutlook(); applyWidgetSetting(); registerShortcut(); }
+  // informe l'autre fenêtre (principale <-> widget)
+  const sender = _e.sender;
+  for (const w of [mainWin, widgetWin]) if (w && !w.isDestroyed() && w.webContents !== sender) w.webContents.send('data-changed', publicData());
+  updateTray();
+  return true;
+});
+ipcMain.handle('outlook:openmail', (_e, id) => openMail(id));
+ipcMain.handle('outlook:push', async () => { const r = await pushToOutlook(); broadcast(); return r; });
+ipcMain.handle('ics:export', async () => {
+  const r = await dialog.showSaveDialog(mainWin, { title: 'Exporter les échéances (.ics)', defaultPath: 'Mes_taches_echeances.ics', filters: [{ name: 'Calendrier iCalendar', extensions: ['ics'] }] });
+  if (r.canceled || !r.filePath) return false;
+  fs.writeFileSync(r.filePath, buildICS(), 'utf8'); shell.showItemInFolder(r.filePath); return true;
+});
+ipcMain.handle('quick:add', (_e, task) => {
+  if (!task || !task.title) return false;
+  if (task.newThemeName) {
+    const pal = ['#3b82f6', '#f59e0b', '#10b981', '#a855f7', '#ef4444', '#14b8a6', '#ec4899', '#84cc16', '#f97316', '#6366f1', '#06b6d4', '#eab308'];
+    const th = { id: 'th-' + U.uid(), name: task.newThemeName, color: pal[db.settings.themes.length % pal.length] };
+    db.settings.themes.push(th); task.theme = th.id; delete task.newThemeName;
+  }
+  db.tasks.push({ id: U.uid(), description: '', theme: '', start: localISODate(new Date()), progress: 0, done: false, archived: false, priority: 0, tags: [], createdAt: new Date().toISOString(), source: 'manuel', ...task });
+  saveData(); broadcast();
+  if (quickWin && !quickWin.isDestroyed()) quickWin.hide();
+  return true;
+});
+ipcMain.on('quick:hide', () => { if (quickWin && !quickWin.isDestroyed()) quickWin.hide(); });
+ipcMain.handle('shortcut:status', () => shortcutStatus);
+ipcMain.handle('gantt:export', (_e, job) => exportGantt(job));
+ipcMain.handle('file:pick', async (_e, folder) => {
+  const r = await dialog.showOpenDialog(mainWin, { properties: folder ? ['openDirectory'] : ['openFile', 'multiSelections'] });
+  return r.canceled ? [] : r.filePaths;
+});
+ipcMain.handle('info', () => ({ dataDir: BASE_DIR, portable: !!PORTABLE_DIR, version: app.getVersion(), platform: process.platform }));
+
+ipcMain.handle('excel:pick', async () => {
+  const r = await dialog.showOpenDialog(mainWin, { title: 'Importer un fichier Excel', properties: ['openFile'], filters: [{ name: 'Excel / CSV', extensions: ['xlsx', 'xlsm', 'xls', 'csv', 'ods'] }] });
+  if (r.canceled || !r.filePaths[0]) return null;
+  try { return readWorkbook(r.filePaths[0]); } catch (e) { return { error: 'Lecture impossible : ' + e.message }; }
+});
+ipcMain.handle('excel:template', async () => {
+  const r = await dialog.showSaveDialog(mainWin, { title: 'Enregistrer le modèle Excel', defaultPath: 'Modele_taches.xlsx', filters: [{ name: 'Excel', extensions: ['xlsx'] }] });
+  if (r.canceled || !r.filePath) return false;
+  writeTemplate(r.filePath); shell.showItemInFolder(r.filePath); return true;
+});
+ipcMain.handle('excel:export', async () => {
+  const r = await dialog.showSaveDialog(mainWin, { title: 'Exporter les tâches', defaultPath: 'Mes_taches_' + localISODate(new Date()) + '.xlsx', filters: [{ name: 'Excel', extensions: ['xlsx'] }] });
+  if (r.canceled || !r.filePath) return false;
+  exportTasksXlsx(r.filePath); shell.showItemInFolder(r.filePath); return true;
+});
+ipcMain.handle('backup:export', async () => {
+  const r = await dialog.showSaveDialog(mainWin, { title: 'Exporter une sauvegarde', defaultPath: 'MesTaches_sauvegarde_' + localISODate(new Date()) + '.json', filters: [{ name: 'JSON', extensions: ['json'] }] });
+  if (r.canceled || !r.filePath) return false;
+  fs.writeFileSync(r.filePath, JSON.stringify(publicData(), null, 2), 'utf8'); return true;
+});
+ipcMain.handle('backup:import', async () => {
+  const r = await dialog.showOpenDialog(mainWin, { title: 'Restaurer une sauvegarde', properties: ['openFile'], filters: [{ name: 'JSON', extensions: ['json'] }] });
+  if (r.canceled || !r.filePaths[0]) return { ok: false };
+  try {
+    const raw = JSON.parse(fs.readFileSync(r.filePaths[0], 'utf8'));
+    if (!Array.isArray(raw.tasks)) throw new Error('Fichier non reconnu');
+    writeNow();
+    fs.copyFileSync(DATA_FILE, DATA_FILE + '.avant-restauration');
+    db.tasks = raw.tasks; db.links = raw.links || []; db.meetings = raw.meetings || [];
+    db.settings = deepMerge(defaultData().settings, raw.settings || {});
+    db.reminderLog = {};
+    saveData(); broadcast(); applyWidgetSetting(); scheduleOutlook();
+    return { ok: true };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('outlook:sync', async () => { const r = await syncOutlook(); broadcast(); return r; });
+ipcMain.handle('link:open', (_e, link) => openLink(link));
+ipcMain.handle('link:pick', async (_e, type) => {
+  const props = type === 'dossier' ? ['openDirectory'] : ['openFile'];
+  const filters = type === 'appli' ? [{ name: 'Applications', extensions: ['exe', 'lnk', 'bat', 'cmd', 'url', 'appref-ms'] }, { name: 'Tous', extensions: ['*'] }] : [{ name: 'Tous', extensions: ['*'] }];
+  const r = await dialog.showOpenDialog(mainWin, { properties: props, filters });
+  return r.canceled ? null : r.filePaths[0];
+});
+// Raccourcis Bureau / menu Démarrer (avec la bonne icône et l'identifiant d'application pour les notifications)
+ipcMain.handle('shortcut:create', (_e, where) => {
+  if (process.platform !== 'win32') return { ok: false, error: 'Disponible uniquement sous Windows' };
+  try {
+    let icon = path.join(APP_DIR, 'MesTaches.ico');
+    if (!fs.existsSync(icon)) { icon = path.join(BASE_DIR, 'MesTaches.ico'); try { fs.copyFileSync(path.join(__dirname, 'build', 'icon.ico'), icon); } catch (e) { /* ignore */ } }
+    const exe = PORTABLE_FILE || process.execPath;
+    const dirs = where === 'menu' ? [path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs')] : [app.getPath('desktop')];
+    for (const d of dirs) shell.writeShortcutLink(path.join(d, 'Mes Tâches.lnk'), 'create', { target: exe, cwd: path.dirname(exe), icon, iconIndex: 0, appUserModelId: APP_ID, description: 'Mes Tâches — gestionnaire de tâches' });
+    return { ok: true };
+  } catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('path:isdir', (_e, p) => { try { return fs.statSync(p).isDirectory(); } catch (e) { return false; } });
+ipcMain.handle('open:datadir',() => shell.openPath(BASE_DIR));
+ipcMain.handle('reminders:test', () => { fireReminders([{ kind: 'task', id: 'test', title: 'Exemple de rappel', deadline: localISODate(new Date()), left: 0, progress: 50, color: '#3b82f6' }]); return true; });
+ipcMain.handle('reminders:check', () => { checkReminders(true); return true; });
+
+// Actions depuis la fenêtre de rappel
+ipcMain.on('popup:action', (_e, { action, kind, id, minutes }) => {
+  if (action === 'close') { if (popupWin) popupWin.close(); return; }
+  if (action === 'open') { showMain(kind === 'meeting' ? 'gantt' : 'tasks'); if (kind === 'task' && mainWin) mainWin.webContents.send('focus-task', id); }
+  const t = db.tasks.find((x) => x.id === id);
+  if (action === 'done' && t) { U.completeTask(db, t); onTasksCompleted([t]); saveData(); broadcast(); }
+  if (action === 'snooze' && t) { (db.reminderLog[id] = db.reminderLog[id] || {}).snoozeUntil = new Date(Date.now() + (minutes || 60) * 60000).toISOString(); saveData(); }
+  pendingPopupItems = pendingPopupItems.filter((p) => !(p.id === id && p.kind === kind));
+  if (!pendingPopupItems.length && popupWin) popupWin.close();
+  else if (popupWin) popupWin.webContents.send('reminder-items', pendingPopupItems, false);
+});
+ipcMain.on('widget:open', (_e, view) => showMain(view));
+ipcMain.on('widget:close', () => { db.settings.general.widget = false; saveData(); destroyWidget(); broadcast(); });
+
+// ---------------------------------------------------------------- Cycle de vie
+app.on('second-instance', () => showMain());
+app.on('before-quit', () => { isQuitting = true; writeNow(); });
+app.on('will-quit', () => globalShortcut.unregisterAll());
+app.on('window-all-closed', (e) => { /* reste dans la zone de notification */ });
+
+app.whenReady().then(() => {
+  if (process.env.MT_GUIDE) return;
+  loadData();
+  dailyBackup();
+  createTray();
+  const hidden = process.argv.includes('--hidden') || db.settings.general.startHidden;
+  createMainWindow(!hidden);
+  applyWidgetSetting();
+  applyAutoStart();
+  scheduleOutlook();
+  registerShortcut();
+  if (db.settings.outlook.enabled) setTimeout(() => syncOutlook().then(broadcast), 4000);
+  setTimeout(() => checkReminders(false), 6000);
+  setInterval(() => checkReminders(false), 60000);
+  // changement de jour → rafraîchir l'affichage
+  let lastDay = localISODate(new Date());
+  autoArchive();
+  setInterval(() => { const d = localISODate(new Date()); if (d !== lastDay) { lastDay = d; dailyBackup(); autoArchive(); broadcast(); } }, 60000);
+});
+
+// ---------------------------------------------------------------- Génération du guide PDF (outil de compilation)
+if (process.env.MT_GUIDE) {
+  app.whenReady().then(async () => {
+    try { fs.writeFileSync(process.env.MT_GUIDE, await makeGuidePDF()); console.log('GUIDE OK', process.env.MT_GUIDE); } catch (e) { console.error('GUIDE ERREUR', e); }
+    isQuitting = true; app.exit(0);
+  });
+}
+
+// ---------------------------------------------------------------- Auto-test (développement uniquement)
+if (process.env.MT_SHOT) {
+  app.whenReady().then(() => setTimeout(async () => {
+    const out = process.env.MT_SHOT;
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const shot = async (w, name) => fs.writeFileSync(path.join(out, name + '.png'), (await w.webContents.capturePage()).toPNG());
+    mainWin.show();
+    mainWin.webContents.on('console-message', (_e, lvl, msg) => { if (lvl >= 2 || /TEST/.test(msg)) console.log('[renderer]', msg); });
+    const js = (c) => mainWin.webContents.executeJavaScript(c);
+    for (const v of ['tasks', 'myday', 'kanban', 'calendar', 'gantt', 'stats', 'config']) {
+      mainWin.webContents.send('navigate', v);
+      await wait(700);
+      await js(`tip.hidden = true`);
+      await shot(mainWin, v);
+    }
+    // ---- équipe
+    mainWin.webContents.send('navigate', 'tasks'); await wait(400);
+    await js(`(() => { const p = D.tasks.find(t => t.id === 'proj'); editTask(p); })()`); await wait(700); await shot(mainWin, 'modal-subs'); await js(`closeModal()`);
+    await js(`TF.person = 'm2'; renderTasks()`); await wait(300); await shot(mainWin, 'tasks-person'); await js(`TF.person = ''; renderTasks(); tip.hidden = true`);
+    mainWin.webContents.send('navigate', 'kanban'); await wait(300); await js(`KB.group = 'personne'; renderKanban()`); await wait(400); await shot(mainWin, 'kanban-team'); await js(`KB.group = 'statut'`);
+    mainWin.webContents.send('navigate', 'gantt'); await wait(300); await js(`G.group = 'person'; renderGantt(); tip.hidden = true`); await wait(400); await shot(mainWin, 'gantt-team'); await js(`G.group = 'none'; renderGantt()`);
+    mainWin.webContents.send('navigate', 'config'); await wait(400); await js(`document.querySelector('#cf-team').scrollIntoView()`); await wait(300); await shot(mainWin, 'config-team');
+    const tt = await js(`(async () => {
+      const out = {};
+      const p = D.tasks.find(t => t.id === 'proj'); const kids = D.tasks.filter(t => t.parentId === 'proj');
+      out.parentProgressBefore = p.progress;
+      kids[0].progress = 100; kids[0].done = true; commit(); out.afterOneDone = p.progress;
+      kids.forEach(k => { k.done = true; k.progress = 100; }); commit(); out.parentAutoDone = p.done;
+      kids[1].done = false; kids[1].progress = 40; commit(); out.parentReopened = !p.done; out.progressNow = p.progress;
+      const r = U.parseQuick('Relancer fournisseur demain +Paul +SB !!', D.settings); out.quick = r.assignees.map(id => memberName(id));
+      const sh = { headers: ['Tâche', 'Responsable', 'Tâche parente', 'Échéance'], rows: [{ 'Tâche': 'Lot A', 'Responsable': 'Marie Dupont', 'Tâche parente': '', 'Échéance': '2026-12-20' }, { 'Tâche': 'A1', 'Responsable': 'Paul et Nouvelle Personne', 'Tâche parente': 'Lot A', 'Échéance': '2026-12-10' }] };
+      const map = detectColumns(sh.headers); out.map = map; out.build = buildImport(sh, map).map(x => [x.title, x.people, x.parentTitle]);
+      undo(); undo(); undo();
+      return JSON.stringify(out);
+    })()`);
+    console.log('TEST team', tt);
+    // ---- hiérarchie, note associée, thèmes
+    const th = await js(`(async () => {
+      const out = {};
+      const t = D.tasks.find(x => x.title === 'Audit fournisseurs');
+      await applyNote(t, true); commit();
+      const n = noteTaskOf(t);
+      out.note = n && { title: n.title, parent: n.parentId === t.id, assignees: n.assignees.map(memberName), deadline: n.deadline, taskDeadline: t.deadline, prio: n.priority };
+      out.avatarsHtml = U.avatars(D.settings, n.assignees, 18).includes('Hiérarchie');
+      const sub = D.tasks.find(x => x.id === 's3'); await applyNote(sub, true); commit();
+      const n2 = noteTaskOf(sub); out.subNoteParent = n2 && n2.parentId; out.personHier = D.tasks.filter(x => personMatch(x, '__hier')).length;
+      out.quickHier = U.parseQuick('Valider budget +Jean', D.settings).assignees.map(memberName);
+      const before = D.settings.themes.length;
+      quick.value = 'Contrôle qualité demain #Qualité'; quickPreview(); quick.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+      out.themeCreated = D.settings.themes.length - before; out.themeName = D.settings.themes[D.settings.themes.length - 1].name;
+      return JSON.stringify(out);
+    })()`);
+    console.log('TEST hier', th);
+    mainWin.webContents.send('navigate', 'tasks'); await wait(400); await js(`TF.person=''; renderTasks(); document.querySelector('#task-list').scrollTop = 99999; tip.hidden = true`); await wait(300); await shot(mainWin, 'tasks-note');
+    await js(`editTask(D.tasks.find(x => x.title === 'Audit fournisseurs'))`); await wait(600); await shot(mainWin, 'modal-hier');
+    await js(`(() => { const s = document.querySelector('#f-theme'); s.value = '__newtheme'; s.dispatchEvent(new Event('change', { bubbles: true })); setTimeout(() => { document.querySelector('#nt-name').value = 'Sécurité'; }, 100); })()`); await wait(500); await shot(mainWin, 'theme-dialog');
+    await js(`document.querySelector('.modal-bg[style*="70"] [data-k="ok"]').click()`); await wait(400);
+    console.log('TEST themeDialog', await js(`JSON.stringify({ sel: document.querySelector('#f-theme').selectedOptions[0].textContent, n: D.settings.themes.length })`));
+    await js(`closeModal()`);
+    mainWin.webContents.send('navigate', 'config'); await wait(400); await js(`document.querySelector('#cf-hier').scrollIntoView()`); await wait(300); await shot(mainWin, 'config-hier');
+    mainWin.webContents.send('navigate', 'kanban'); await wait(300); await js(`KB.group = 'personne'; renderKanban()`); await wait(400); await shot(mainWin, 'kanban-hier'); await js(`KB.group = 'statut'`);
+    await js(`document.querySelector('#view-config').scrollTop = 99999`); await wait(300); await shot(mainWin, 'config2');
+    await js(`document.querySelector('#view-config').scrollTop = 1500`); await wait(300); await shot(mainWin, 'config3');
+    // fiche tâche récurrente, onglet récurrence
+    mainWin.webContents.send('navigate', 'tasks'); await wait(400);
+    await js(`(() => { const t = D.tasks.find(t => t.recur && t.recur.enabled); editTask(t); setTimeout(() => document.querySelector('[data-tab="recur"]').click(), 100); })()`);
+    await wait(600); await shot(mainWin, 'modal-recur');
+    await js(`document.querySelector('[data-tab="steps"]').click()`); await wait(300); await shot(mainWin, 'modal-steps');
+    await js(`closeModal()`);
+    // sélection multiple
+    await js(`(() => { [...document.querySelectorAll('#task-list .task-row')].slice(1, 4).forEach(r => SEL.add(r.dataset.id)); EXPANDED.add([...document.querySelectorAll('#task-list .task-row')][0].dataset.id); renderTasks(); document.querySelector('#quick-in').value = 'Relancer devis vendredi 10h #Travail @fournisseur !!! chaque mois'; quickPreview(); })()`);
+    await wait(400); await shot(mainWin, 'tasks-bulk');
+    // tests logiques : récurrence + annuler
+    const res = await js(`(() => {
+      const t = D.tasks.find(t => t.recur && t.recur.enabled && !t.done);
+      const n0 = D.tasks.length; const dl0 = t.deadline;
+      setDone(t, true);
+      const nt = D.tasks.find(x => x.id === t.recurSpawned);
+      const r1 = { before: n0, after: D.tasks.length, prevDeadline: dl0, nextDeadline: nt && nt.deadline, nextStart: nt && nt.start, steps: nt && nt.steps.map(s => s.done) };
+      return JSON.stringify(r1);
+    })()`);
+    console.log('TEST recurrence', res);
+    await wait(500);
+    const res2 = await js(`(() => { const n = D.tasks.length; undo(); return JSON.stringify({ before: n, afterUndo: D.tasks.length }); })()`);
+    console.log('TEST undo', res2);
+    // export du Gantt (PNG + PDF) sans boîte de dialogue
+    mainWin.webContents.send('navigate', 'gantt'); await wait(600);
+    await js(`exportGanttView('png')`); await wait(1500);
+    await js(`exportGanttView('pdf')`); await wait(1500);
+    // ajout rapide
+    showQuickAdd(); await wait(1200);
+    await quickWin.webContents.executeJavaScript(`q.value = 'Payer loyer le 5 chaque mois #Administratif !'; preview();`);
+    await wait(300); await shot(quickWin, 'quickadd');
+    await quickWin.webContents.executeJavaScript(`q.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))`);
+    await wait(800);
+    console.log('TEST quickadd', JSON.stringify(db.tasks.filter((t) => /loyer/.test(t.title)).map((t) => [t.title, t.deadline, t.priority, t.theme, U.recurLabel(t.recur)])));
+    if (widgetWin) await shot(widgetWin, 'widget');
+    // fenêtre d'aide : F1 sur le Gantt, puis recherche
+    mainWin.webContents.send('navigate', 'gantt'); await wait(400);
+    await js(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'F1' }))`); await wait(1800);
+    if (helpWin) {
+      helpWin.setSize(1180, 820); await wait(400);
+      await shot(helpWin, 'help-gantt');
+      await helpWin.webContents.executeJavaScript(`document.querySelector('[data-tab="search"]').click(); document.querySelector('#s-q').value = 'RTT vendredi'; search(); document.querySelector('.s-r').click();`);
+      await wait(600); await shot(helpWin, 'help-search');
+      await helpWin.webContents.executeJavaScript(`document.querySelector('[data-tab="index"]').click(); document.querySelector('#idx-q').value = 'réc'; drawIndex(); go('recurrence');`);
+      await wait(600); await shot(helpWin, 'help-index');
+      const errs = await helpWin.webContents.executeJavaScript(`JSON.stringify({ pages: HELP.pages.length, imgsBroken: [...document.images].filter(i => !i.naturalWidth).map(i => i.src) })`);
+      console.log('TEST help', errs);
+    }
+    quitApp();
+  }, 3000));
+}

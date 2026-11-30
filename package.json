@@ -1,0 +1,76 @@
+{
+  "name": "suivi-tache",
+  "productName": "Mes Taches",
+  "version": "2.3.1",
+  "description": "Gestionnaire de tâches portable pour Windows : échéances, rappels, Gantt, Kanban, équipe, Outlook, liens utiles",
+  "main": "main.js",
+  "author": {
+    "name": "decmike91",
+    "url": "https://github.com/decmike91"
+  },
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "check": "node --check main.js && node --check preload.js && node --check renderer/app.js && node --check renderer/common.js && node -e \"require('./renderer/help/content.js')\"",
+    "build:win": "electron-builder --win dir --x64 --publish never",
+    "build:portable": "electron-builder --win portable --x64 --publish never",
+    "build:chm": "node tools/build-chm.js dist-help/chm"
+  },
+  "dependencies": {
+    "xlsx": "0.18.5"
+  },
+  "devDependencies": {
+    "electron": "^33.0.0",
+    "electron-builder": "^25.0.0"
+  },
+  "build": {
+    "appId": "fr.mestaches.app",
+    "productName": "Mes Taches",
+    "artifactName": "MesTaches-${version}-portable.exe",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "renderer/**",
+      "assets/**",
+      "package.json",
+      "build/icon.ico"
+    ],
+    "asar": true,
+    "compression": "maximum",
+    "electronLanguages": [
+      "fr",
+      "en-US"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "dir",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "signAndEditExecutable": true
+    },
+    "portable": {
+      "requestExecutionLevel": "user",
+      "unpackDirName": "MesTaches",
+      "splashImage": false
+    },
+    "executableName": "MesTaches",
+    "copyright": "© 2026 decmike91 — licence MIT"
+  },
+  "homepage": "https://github.com/decmike91/suivi-tache",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/decmike91/suivi-tache.git"
+  },
+  "bugs": {
+    "url": "https://github.com/decmike91/suivi-tache/issues"
+  }
+}

@@ -1,0 +1,8 @@
+node_modules/
+dist/
+dist-help/
+MesTaches-data/
+shots/
+*.log
+.DS_Store
+Thumbs.db

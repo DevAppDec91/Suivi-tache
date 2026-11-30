@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="fr" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'self'">
+  <title>Mes Tâches</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <aside id="sidebar">
+    <div class="brand"><img src="../assets/icon.png" alt=""> Mes Tâches</div>
+    <button class="nav" data-view="myday"><span class="ico">☀</span> Ma journée <span class="count" id="nav-myday"></span></button>
+    <button class="nav active" data-view="tasks"><span class="ico">✔</span> Tâches <span class="count" id="nav-late"></span></button>
+    <button class="nav" data-view="kanban"><span class="ico">▥</span> Kanban</button>
+    <button class="nav" data-view="calendar"><span class="ico">📅</span> Calendrier</button>
+    <button class="nav" data-view="gantt"><span class="ico">▤</span> Planning (Gantt)</button>
+    <button class="nav" data-view="links"><span class="ico">🔗</span> Liens utiles</button>
+    <button class="nav" data-view="stats"><span class="ico">📊</span> Statistiques</button>
+    <button class="nav" data-view="archives"><span class="ico">🗄</span> Archives</button>
+    <button class="nav" data-view="config"><span class="ico">⚙</span> Configuration</button>
+    <button class="nav" id="nav-help" title="Aide (F1)"><span class="ico">❓</span> Aide <span class="kbdh">F1</span></button>
+    <div class="sidebar-foot" id="foot"></div>
+  </aside>
+
+  <main id="main">
+    <!-- ======================= TÂCHES ======================= -->
+    <section class="view active" id="view-tasks">
+      <div class="view-head">
+        <h1>Tâches</h1>
+        <div class="split"><button class="btn primary" id="btn-new-task">＋ Nouvelle tâche</button><button class="btn primary" id="btn-tpl" title="Depuis un modèle">▾</button></div>
+        <input type="search" id="task-search" placeholder="Rechercher…" style="width:180px">
+        <select id="task-theme-filter"></select>
+        <select id="task-tag-filter"></select>
+        <select id="task-person-filter"></select>
+        <select id="task-prio-filter"></select>
+        <select id="task-saved"></select>
+        <button class="btn small" id="task-clear" hidden>✕ Effacer les filtres</button>
+        <div class="spacer"></div>
+        <button class="btn" id="btn-archive-done" title="Archiver toutes les tâches terminées">🗄 Archiver les terminées</button>
+      </div>
+      <div class="quick"><span class="qi">＋</span><input type="text" id="quick-in" placeholder="Ajout rapide : « Rapport vendredi 16h #Travail @client !! chaque mois »  (Entrée)"><div id="quick-pv"></div></div>
+      <div class="bulk" id="bulk" hidden>
+        <b id="bulk-n"></b>
+        <button class="btn small" data-b="done">✔ Terminer</button>
+        <button class="btn small" data-b="myday">☀ Ma journée</button>
+        <button class="btn small" data-b="note" title="Crée une sous-tâche « Note associée » pour la hiérarchie">📝 Note associée</button>
+        <select id="bulk-theme"></select><select id="bulk-prio"></select><select id="bulk-who"></select>
+        <label class="chk">Échéance <input type="date" id="bulk-date"></label>
+        <button class="btn small" data-b="shift" data-n="1">+1 j</button><button class="btn small" data-b="shift" data-n="7">+7 j</button><button class="btn small" data-b="shift" data-n="-1">−1 j</button>
+        <input type="text" id="bulk-tag" placeholder="＋ étiquette" style="width:110px">
+        <button class="btn small" data-b="archive">🗄 Archiver</button>
+        <button class="btn small danger" data-b="delete">🗑 Supprimer</button>
+        <span class="spacer"></span>
+        <button class="btn small" data-b="all">Tout sélectionner</button>
+        <button class="btn small" data-b="none">✕</button>
+      </div>
+      <div class="stats" id="stats"></div>
+      <div class="layout-tasks">
+        <div class="card task-list" id="task-list"></div>
+        <div class="side-panel" id="side-panel"></div>
+      </div>
+    </section>
+
+    <!-- ======================= MA JOURNÉE ======================= -->
+    <section class="view" id="view-myday">
+      <div class="view-head"><h1>☀ Ma journée</h1><span id="md-date" class="md-date"></span><div class="spacer"></div><span id="md-prog" class="md-prog"></span></div>
+      <div class="layout-tasks">
+        <div class="card task-list" id="myday-list"></div>
+        <div class="side-panel" id="myday-side" style="width:330px"></div>
+      </div>
+    </section>
+
+    <!-- ======================= KANBAN ======================= -->
+    <section class="view" id="view-kanban">
+      <div class="view-head"><h1>Kanban</h1>
+        <div class="seg" id="kb-group"><button data-g="statut">Par statut</button><button data-g="personne">Par personne</button><button data-g="priorite">Par priorité</button><button data-g="theme">Par thème</button></div>
+        <select id="kb-person"></select>
+        <input type="search" id="kb-search" placeholder="Rechercher…" style="width:200px">
+        <select id="kb-theme"></select>
+        <label class="chk"><input type="checkbox" id="kb-done" checked> Terminées (14 derniers jours)</label>
+        <div class="spacer"></div><button class="btn primary" id="kb-new">＋ Tâche</button></div>
+      <div class="kanban" id="kanban"></div>
+    </section>
+
+    <!-- ======================= CALENDRIER ======================= -->
+    <section class="view" id="view-calendar">
+      <div class="view-head"><h1>Calendrier</h1>
+        <div class="seg"><button id="cal-prev">◀</button><button id="cal-today">Aujourd'hui</button><button id="cal-next">▶</button></div>
+        <h2 id="cal-title" class="cal-title"></h2>
+        <select id="cal-person"></select>
+        <label class="chk"><input type="checkbox" id="cal-meet" checked> Réunions</label>
+        <label class="chk"><input type="checkbox" id="cal-done"> Terminées</label>
+        <label class="chk"><input type="checkbox" id="cal-ghost" checked> Récurrences à venir</label>
+        <div class="spacer"></div><span class="legend" id="cal-legend"></span></div>
+      <div class="cal" id="cal"></div>
+    </section>
+
+    <!-- ======================= GANTT ======================= -->
+    <section class="view" id="view-gantt">
+      <div class="view-head">
+        <h1>Planning</h1>
+        <div class="seg">
+          <button id="g-prev" title="Semaine précédente">◀</button>
+          <button id="g-today">Aujourd'hui</button>
+          <button id="g-next" title="Semaine suivante">▶</button>
+        </div>
+        <div class="seg" id="g-range">
+          <button data-w="2">2 sem.</button><button data-w="4">4 sem.</button><button data-w="8">8 sem.</button><button data-w="12">12 sem.</button>
+        </div>
+        <select id="g-theme"></select>
+        <select id="g-person"></select>
+        <select id="g-group"><option value="none">Sans regroupement</option><option value="theme">Grouper par thème</option><option value="person">Grouper par personne</option></select>
+        <label class="chk"><input type="checkbox" id="g-meet" checked> Réunions</label>
+        <label class="chk"><input type="checkbox" id="g-done"> Terminées</label>
+        <div class="spacer"></div>
+        <button class="btn" id="g-look-btn" title="Couleurs, style, épaisseur et texte des barres">🎨 Apparence</button>
+        <button class="btn" id="g-export-btn" title="Exporter ou imprimer le planning affiché">⤓ Exporter</button>
+        <button class="btn primary" id="g-new">＋ Tâche</button>
+      </div>
+      <div class="card gantt-wrap"><div class="gantt" id="gantt"></div></div>
+      <div class="legend" id="g-legend"></div>
+    </section>
+
+    <!-- ======================= LIENS ======================= -->
+    <section class="view" id="view-links">
+      <div class="view-head">
+        <h1>Liens utiles</h1>
+        <button class="btn primary" id="btn-new-link">＋ Ajouter un lien</button>
+        <button class="btn" id="btn-new-ltheme">🏷 ＋ Nouveau thème</button>
+        <input type="search" id="link-search" placeholder="Rechercher…" style="width:240px">
+        <div class="spacer"></div>
+        <span style="color:var(--muted);font-size:12.5px">Astuce : glissez un dossier, un fichier, un raccourci ou une adresse web sur un thème</span>
+      </div>
+      <div class="links-grid" id="links-grid"></div>
+    </section>
+
+    <!-- ======================= STATISTIQUES ======================= -->
+    <section class="view" id="view-stats">
+      <div class="view-head"><h1>Statistiques</h1><select id="st-theme"></select><div class="spacer"></div></div>
+      <div id="stats-body" class="stats-body"></div>
+    </section>
+
+    <!-- ======================= ARCHIVES ======================= -->
+    <section class="view" id="view-archives">
+      <div class="view-head">
+        <h1>Archives</h1>
+        <input type="search" id="arch-search" placeholder="Rechercher…" style="width:240px">
+        <div class="spacer"></div>
+        <button class="btn danger" id="btn-empty-archives">Vider les archives</button>
+      </div>
+      <div class="card task-list" id="arch-list"></div>
+    </section>
+
+    <!-- ======================= CONFIG ======================= -->
+    <section class="view" id="view-config">
+      <div class="view-head"><h1>Configuration</h1></div>
+      <div class="cfg" id="cfg"></div>
+    </section>
+  </main>
+
+  <!-- Modale générique -->
+  <div class="modal-bg" id="modal-bg"><div class="modal" id="modal"></div></div>
+  <div id="toasts"></div>
+  <div class="tip" id="tip" hidden></div>
+
+  <script src="common.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,33 @@
+# Historique des versions
+
+## 2.3.1
+- Données toujours enregistrées à côté du programme, quel que soit le nom de l'exécutable.
+- Boutons « Créer un raccourci sur le Bureau » et « Ajouter au menu Démarrer ».
+- Aide : procédure d'installation sans blocage antivirus (exclusion du dossier Norton).
+- Publication sur GitHub, compilation par GitHub Actions, préparation de la signature SignPath.
+
+## 2.3.0
+- Hiérarchie à 4 niveaux (N+1 à N+4) formant le groupe d'attribution « Hiérarchie ».
+- Case « Note associée » : crée une sous-tâche attribuée à la hiérarchie.
+- Création de thèmes depuis toutes les listes, depuis les Liens utiles et par l'ajout rapide (`#NouveauThème`).
+
+## 2.2.0
+- Équipe : membres, « Moi », attribution des tâches, filtre par personne.
+- Sous-tâches attribuées, avec avancement calculé et clôture automatique.
+- Kanban et Gantt par personne, charge de l'équipe, colonnes Responsable et Tâche parente dans Excel.
+
+## 2.1.0
+- Aide intégrée de type CHM (F1 contextuel, sommaire, index, recherche), fichier `.chm` et guide PDF.
+
+## 2.0.0
+- Tâches récurrentes, étapes, priorités, rappels personnalisés, Ma journée, ajout rapide en langage naturel avec raccourci global.
+- Jalons, export du Gantt en PDF/PNG, jours fériés, congés, repos et RTT fixes.
+- Étiquettes et filtres enregistrés, Kanban, calendrier mensuel, statistiques.
+- Mails Outlook signalés → tâches, envoi des échéances vers Outlook, export ICS.
+- Pièces jointes, notes, sélection multiple, annuler/rétablir, modèles.
+
+## 1.1.0
+- Gantt : couleur et aspect des barres, déplacement du début, de la fin ou de la barre entière à la souris.
+
+## 1.0.0
+- Première version : tâches, rappels, archives, import Excel, Gantt, réunions Outlook, liens utiles, widget.

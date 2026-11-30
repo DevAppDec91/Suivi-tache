@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="fr" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'self'">
+<title>Aide — Mes Tâches</title>
+<link rel="stylesheet" href="../styles.css">
+<link rel="stylesheet" href="help.css">
+</head>
+<body class="helpwin">
+  <div class="h-toolbar">
+    <button class="hb" id="h-back" title="Précédent (Alt+←)">◀<span>Précédent</span></button>
+    <button class="hb" id="h-fwd" title="Suivant (Alt+→)">▶<span>Suivant</span></button>
+    <button class="hb" id="h-home" title="Accueil de l'aide">🏠<span>Accueil</span></button>
+    <span class="hsep"></span>
+    <button class="hb" id="h-toggle" title="Masquer / afficher le volet">◧<span>Volet</span></button>
+    <button class="hb" id="h-print" title="Imprimer cette page (Ctrl+P)">🖨<span>Imprimer</span></button>
+    <button class="hb" id="h-pdf" title="Enregistrer le guide complet en PDF">📄<span>Guide PDF</span></button>
+    <span class="hsep"></span>
+    <button class="hb" id="h-smaller" title="Texte plus petit">A−</button>
+    <button class="hb" id="h-bigger" title="Texte plus grand">A+</button>
+    <span class="spacer"></span>
+    <span class="h-brand"><img src="../../assets/icon.png" alt="">Aide de Mes Tâches</span>
+  </div>
+  <div class="h-main">
+    <aside class="h-nav" id="h-nav">
+      <div class="h-tabs">
+        <button data-tab="toc" class="on">Sommaire</button>
+        <button data-tab="index">Index</button>
+        <button data-tab="search">Rechercher</button>
+      </div>
+      <div class="h-pane" id="pane-toc"></div>
+      <div class="h-pane" id="pane-index" hidden>
+        <label class="h-lbl">Tapez le mot-clé à rechercher :</label>
+        <input type="search" id="idx-q" placeholder="ex. récurrence, RTT, export…">
+        <div class="idx-list" id="idx-list"></div>
+      </div>
+      <div class="h-pane" id="pane-search" hidden>
+        <label class="h-lbl">Tapez le ou les mots à rechercher :</label>
+        <div class="srow"><input type="search" id="s-q" placeholder="ex. jour férié"><button class="btn small primary" id="s-go">Rechercher</button></div>
+        <div class="s-info" id="s-info"></div>
+        <div class="s-list" id="s-list"></div>
+      </div>
+    </aside>
+    <main class="h-content" id="h-content"></main>
+  </div>
+  <script src="../common.js"></script>
+  <script src="content.js"></script>
+  <script src="help.js"></script>
+</body>
+</html>

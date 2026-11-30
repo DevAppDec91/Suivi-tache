@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="fr" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'self'">
+<title>Mes Tâches — widget</title>
+<link rel="stylesheet" href="styles.css">
+<style>
+  body { flex-direction: column; border: 1px solid var(--line2); }
+  .wh { -webkit-app-region: drag; display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--panel); border-bottom: 1px solid var(--line); font-weight: 650; }
+  .wh img { width: 18px; height: 18px; }
+  .wh button { -webkit-app-region: no-drag; }
+  .wb { flex: 1; overflow: auto; padding: 4px 0 10px; }
+  .wsec { padding: 8px 12px 3px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; }
+  .wsec.myday { color: var(--accent2); } .wsec.late { color: var(--late); } .wsec.today { color: var(--today); } .wsec.soon { color: var(--soon); }
+  .wt { display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-left: 3px solid var(--c); margin: 2px 0; }
+  .wt:hover { background: var(--hover); }
+  .wt .x { flex: 1; min-width: 0; }
+  .wt .x b { display: block; font-weight: 550; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+  .wt .x small { color: var(--muted); font-size: 11px; }
+  .mini { height: 4px; border-radius: 4px; background: var(--line); margin-top: 3px; overflow: hidden; }
+  .mini > i { display: block; height: 100%; background: var(--c); }
+  .wm { display: flex; gap: 8px; padding: 5px 12px; font-size: 12.5px; }
+  .wm .t { color: var(--accent2); font-weight: 600; width: 44px; flex: none; }
+  .wf { padding: 6px 10px; border-top: 1px solid var(--line); display: flex; gap: 6px; background: var(--panel); }
+</style>
+</head>
+<body>
+  <div class="wh"><img src="../assets/icon.png" alt="">Mes Tâches<span class="spacer"></span>
+    <button class="icon-btn" id="w-open" title="Ouvrir l'application">⤢</button>
+    <button class="icon-btn" id="w-close" title="Masquer le widget">✕</button></div>
+  <div class="wb" id="wb"></div>
+  <div class="wf"><button class="btn small" id="w-new">＋ Tâche</button><button class="btn small" id="w-gantt">Planning</button><button class="btn small" id="w-links">Liens</button></div>
+  <script src="common.js"></script>
+  <script src="widget.js"></script>
+</body>
+</html>

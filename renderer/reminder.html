@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="fr" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; script-src 'self'">
+<title>Rappel — Mes Tâches</title>
+<link rel="stylesheet" href="styles.css">
+<style>
+  body { flex-direction: column; border: 1px solid var(--accent); border-radius: 0; }
+  .rh { -webkit-app-region: drag; display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: linear-gradient(90deg, rgba(79,140,255,.25), transparent); border-bottom: 1px solid var(--line); font-weight: 650; }
+  .rh button { -webkit-app-region: no-drag; }
+  .bell { display: inline-block; animation: ring 1.2s ease 2; transform-origin: 50% 0; }
+  @keyframes ring { 0%,100% { transform: rotate(0); } 15% { transform: rotate(18deg); } 30% { transform: rotate(-16deg); } 45% { transform: rotate(10deg); } 60% { transform: rotate(-6deg); } }
+  .rl { flex: 1; overflow: auto; }
+  .ri { padding: 10px 12px; border-bottom: 1px solid var(--line); border-left: 4px solid var(--c); }
+  .ri b { display: block; font-size: 13.5px; }
+  .ri .meta { font-size: 12px; color: var(--muted); margin: 2px 0 7px; }
+  .ri .meta.late { color: var(--late); font-weight: 600; } .ri .meta.today { color: var(--today); font-weight: 600; }
+  .ri .acts { display: flex; gap: 6px; flex-wrap: wrap; }
+  .ri select { padding: 3px 6px; font-size: 12.5px; }
+  .rf { padding: 8px 12px; display: flex; justify-content: flex-end; gap: 6px; }
+</style>
+</head>
+<body>
+  <div class="rh"><span class="bell">🔔</span> <span id="rt">Rappel</span><span class="spacer"></span><button class="icon-btn" id="r-close" title="Fermer">✕</button></div>
+  <div class="rl" id="rl"></div>
+  <div class="rf"><button class="btn small" id="r-all">Tout fermer</button></div>
+  <script src="common.js"></script>
+  <script src="reminder.js"></script>
+</body>
+</html>

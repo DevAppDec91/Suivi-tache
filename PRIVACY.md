@@ -1,0 +1,20 @@
+# Politique de confidentialité
+
+Ce programme ne transfère aucune information vers d'autres systèmes en réseau, sauf si l'utilisateur le demande expressément.
+
+## Données enregistrées
+
+Toutes les données (tâches, liens, réglages, équipe, hiérarchie) sont enregistrées **uniquement sur votre ordinateur**, dans le dossier `MesTaches-data` situé à côté du programme. Ce dossier contient aussi des sauvegardes quotidiennes, 14 jours étant conservés. Il n'y a ni compte utilisateur, ni télémétrie, ni statistiques d'usage, ni publicité, ni vérification automatique de mise à jour.
+
+## Connexions et échanges, uniquement si vous les activez
+
+| Fonction | Ce qui se passe |
+|---|---|
+| Liaison Outlook « classique » | Lecture locale du calendrier et des mails signalés, et écriture des échéances, par l'interface COM d'Outlook installée sur le PC. Aucune donnée ne quitte l'ordinateur par l'application. |
+| Liaison Outlook « lien ICS » | Téléchargement du calendrier depuis l'adresse ICS que vous avez saisie, aux intervalles choisis. |
+| Liens utiles, pièces jointes | Ouverture du site, du fichier ou du dossier quand vous cliquez dessus. |
+| Exports (Excel, ICS, PDF, PNG, sauvegarde) | Fichiers écrits à l'emplacement que vous choisissez. |
+
+## Suppression
+
+Pour supprimer toutes les données, quittez l'application puis supprimez le dossier `MesTaches-data`.

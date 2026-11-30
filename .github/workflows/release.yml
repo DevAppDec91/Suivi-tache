@@ -1,0 +1,134 @@
+name: Build et release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # ------------------------------------------------------------------
+  # Aide : fichier .chm et guide utilisateur PDF (générés sous Linux)
+  # ------------------------------------------------------------------
+  aide:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - name: Outils (chmcmd, écran virtuel)
+        run: sudo apt-get update && sudo apt-get install -y fp-utils xvfb
+      - name: Fichier d'aide .chm
+        run: node tools/build-chm.js dist-help/chm
+      - name: Guide utilisateur PDF
+        run: |
+          mkdir -p dist-help
+          xvfb-run -a env MT_GUIDE="$PWD/dist-help/Guide_utilisateur_Mes_Taches.pdf" npx electron . --no-sandbox --disable-gpu
+          test -s dist-help/Guide_utilisateur_Mes_Taches.pdf
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aide
+          path: |
+            dist-help/chm/MesTaches-Aide.chm
+            dist-help/Guide_utilisateur_Mes_Taches.pdf
+
+  # ------------------------------------------------------------------
+  # Application Windows (+ signature SignPath si configurée)
+  # ------------------------------------------------------------------
+  windows:
+    needs: aide
+    runs-on: windows-latest
+    permissions:
+      contents: write
+      actions: read
+    env:
+      SIGNPATH_ENABLED: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Compilation (electron-builder)
+        run: npm run build:win
+      - uses: actions/download-artifact@v4
+        with:
+          name: aide
+          path: aide
+      - name: Assemblage du dossier MesTaches
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path package | Out-Null
+          Move-Item dist/win-unpacked package/MesTaches
+          Copy-Item aide/chm/MesTaches-Aide.chm, aide/Guide_utilisateur_Mes_Taches.pdf, LISEZMOI.md, LICENSE, PRIVACY.md package/MesTaches/
+          Copy-Item build/icon.ico package/MesTaches/MesTaches.ico
+          Get-ChildItem package/MesTaches | Select-Object Name, Length
+
+      - name: Artefact non signé
+        id: unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: MesTaches-windows-unsigned
+          path: package/
+
+      # Signature via SignPath (actif dès que le secret SIGNPATH_API_TOKEN et les variables sont définis)
+      - name: Signature SignPath
+        if: env.SIGNPATH_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v')
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 21000
+          output-artifact-directory: signed
+
+      - name: Archive zip
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json | ConvertFrom-Json).version
+          $src = if (Test-Path signed/MesTaches) { 'signed/MesTaches' } else { 'package/MesTaches' }
+          $name = "MesTaches-$version-windows-x64.zip"
+          Compress-Archive -Path $src -DestinationPath $name -CompressionLevel Optimal
+          $hash = (Get-FileHash $name -Algorithm SHA256).Hash.ToLower()
+          "$hash  $name" | Out-File -Encoding ascii "$name.sha256"
+          "ZIP_NAME=$name" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          "SIGNED=$((Test-Path signed/MesTaches).ToString().ToLower())" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MesTaches-windows
+          path: |
+            ${{ env.ZIP_NAME }}
+            ${{ env.ZIP_NAME }}.sha256
+
+      - name: Publication de la release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ${{ env.ZIP_NAME }}
+            ${{ env.ZIP_NAME }}.sha256
+            aide/Guide_utilisateur_Mes_Taches.pdf
+            aide/chm/MesTaches-Aide.chm
+          body: |
+            ## Mes Tâches ${{ github.ref_name }}
+
+            Téléchargez **${{ env.ZIP_NAME }}**, décompressez-le dans un dossier (ex. `C:\Outils\MesTaches`) puis lancez `MesTaches.exe`.
+            Vos données (`MesTaches-data`) sont conservées lors d'une mise à jour.
+
+            ${{ env.SIGNED == 'true' && '✅ Programme signé numériquement — Free code signing provided by SignPath.io, certificate by SignPath Foundation.' || '⚠️ Version non signée : si votre antivirus (Norton « Unproven », SmartScreen) bloque le programme, excluez le dossier **avant** d''y télécharger le fichier — voir LISEZMOI.md.' }}
+
+            Nouveautés : voir [CHANGELOG.md](https://github.com/decmike91/suivi-tache/blob/main/CHANGELOG.md).
