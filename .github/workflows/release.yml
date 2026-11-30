@@ -6,6 +6,11 @@ on:
     tags: ['v*']
   pull_request:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Publier une release avec ce tag (ex. v2.3.1) — laisser vide pour une simple compilation"
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -51,6 +56,7 @@ jobs:
       actions: read
     env:
       SIGNPATH_ENABLED: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+      RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -82,7 +88,7 @@ jobs:
 
       # Signature via SignPath (actif dès que le secret SIGNPATH_API_TOKEN et les variables sont définis)
       - name: Signature SignPath
-        if: env.SIGNPATH_ENABLED == 'true' && startsWith(github.ref, 'refs/tags/v')
+        if: env.SIGNPATH_ENABLED == 'true' && env.RELEASE_TAG != ''
         uses: signpath/github-action-submit-signing-request@v1
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
@@ -115,16 +121,19 @@ jobs:
             ${{ env.ZIP_NAME }}.sha256
 
       - name: Publication de la release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: env.RELEASE_TAG != ''
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          target_commitish: ${{ github.sha }}
+          name: Mes Tâches ${{ env.RELEASE_TAG }}
           files: |
             ${{ env.ZIP_NAME }}
             ${{ env.ZIP_NAME }}.sha256
             aide/Guide_utilisateur_Mes_Taches.pdf
             aide/chm/MesTaches-Aide.chm
           body: |
-            ## Mes Tâches ${{ github.ref_name }}
+            ## Mes Tâches ${{ env.RELEASE_TAG }}
 
             Téléchargez **${{ env.ZIP_NAME }}**, décompressez-le dans un dossier (ex. `C:\Outils\MesTaches`) puis lancez `MesTaches.exe`.
             Vos données (`MesTaches-data`) sont conservées lors d'une mise à jour.
