@@ -1,5 +1,11 @@
 # Historique des versions
 
+## 2.5.0
+- Liens utiles : bouton **⚙ Affichage** — intitulé de la page, taille des encarts (mini, compacte, normale, grande), nombre de colonnes ou largeur minimale, tri manuel ou alphabétique, affichage ou non des chemins, des icônes, du nombre de liens et des thèmes vides.
+- Encarts : déplacement par glisser-déposer du titre ou par ▲ ▼, réduction/dépliage, largeur double, intitulé personnalisé (double-clic), masquage.
+- Liens : clic droit pour renommer, changer l'icône (emoji), afficher ou non le chemin, masquer, copier l'adresse ; mêmes options dans la fiche du lien.
+- Mise à jour depuis la 2.4.0 : remplacer seulement `resources\app.asar` suffit (même moteur Electron).
+
 ## 2.4.0
 - Liens utiles et pièces jointes : un raccourci déposé ou choisi (`.lnk` du Bureau, favori Internet `.url`) est remplacé par sa **cible réelle** (programme + arguments + dossier de démarrage, dossier local ou réseau, document, adresse web).
 - Conversion automatique des liens déjà enregistrés vers des raccourcis.

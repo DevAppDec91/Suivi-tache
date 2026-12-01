@@ -1330,6 +1330,30 @@ if (process.env.MT_SHOT) {
       await js(`tip.hidden = true`);
       await shot(mainWin, v);
     }
+    // ---- liens : affichage personnalisable
+    mainWin.webContents.send('navigate', 'links'); await wait(500); await shot(mainWin, 'links');
+    const lt = await js(`(() => {
+      const out = {}; const v = lv();
+      const first = linkGroups()[0].id, last = linkGroups().slice(-1)[0].id;
+      moveGroup(last, 'start'); out.moved = linkGroups()[0].id === last;
+      moveGroup(last, linkGroups()[1].id); out.swap = linkGroups()[1].id === last;
+      v.alias[first] = 'Mes dossiers'; v.title = 'Mes accès'; v.size = 'compact'; v.showTarget = false; v.collapsed = [last];
+      D.links[0].hidden = true; D.links[1].showTarget = true; D.links[1].icon = '⭐'; save(); renderLinks();
+      out.h1 = document.querySelector('#view-links h1').textContent;
+      out.nav = document.querySelector('.nav[data-view="links"]').textContent.trim();
+      out.alias = document.querySelector('.lgroup .gname').textContent;
+      out.hiddenGone = !document.querySelector('.link[data-id="' + D.links[0].id + '"]');
+      out.smalls = document.querySelectorAll('.link .ln small').length;
+      out.collapsed = !!document.querySelector('.lgroup.coll');
+      return out; })()`);
+    console.log('[TEST links]', JSON.stringify(lt));
+    await wait(300); await shot(mainWin, 'links-custom');
+    await js(`openLinksLook()`); await wait(300); await shot(mainWin, 'links-look'); await js(`lvPop.hidden = true`);
+    await js(`(() => { const h = document.querySelectorAll('.lgroup h3')[1]; const r = h.getBoundingClientRect(); openGroupMenu(h.parentElement.dataset.theme, r.left + 40, r.bottom); })()`); await wait(300); await shot(mainWin, 'links-gmenu'); await js(`hideCtx()`);
+    await js(`(() => { const v = lv(); v.size = 'mini'; v.cols = 4; v.showHidden = true; save(); renderLinks(); })()`); await wait(300); await shot(mainWin, 'links-mini');
+    await js(`(() => { D.settings.linksView = JSON.parse(JSON.stringify(LV_DEF)); delete D.links[0].hidden; delete D.links[1].showTarget; delete D.links[1].icon; save(); renderLinks(); })()`);
+    await js(`editLink(D.links[1])`); await wait(500); await shot(mainWin, 'links-edit'); await js(`closeModal()`);
+    if (process.env.MT_SHOT_LINKS) { app.exit(0); return; }
     // ---- équipe
     mainWin.webContents.send('navigate', 'tasks'); await wait(400);
     await js(`(() => { const p = D.tasks.find(t => t.id === 'proj'); editTask(p); })()`); await wait(700); await shot(mainWin, 'modal-subs'); await js(`closeModal()`);

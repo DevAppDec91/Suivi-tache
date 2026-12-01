@@ -198,7 +198,7 @@ $('#nav-help').onclick = () => api.openHelp(HELP_PAGE());
 const HELP_PAGE = () => ($('#modal-bg').classList.contains('open') ? 'fiche' : ({ tasks: 'taches', myday: 'ma-journee', kanban: 'kanban', calendar: 'calendrier', gantt: 'gantt', links: 'liens', stats: 'statistiques', archives: 'archives', config: 'configuration' })[currentView] || 'accueil');
 
 function renderAll() {
-  U.applyAppearance(D.settings);
+  U.applyAppearance(D.settings); applyLinksTitle();
   const live = D.tasks.filter((t) => !t.archived && !t.done);
   const late = live.filter((t) => U.status(t) === 'late').length;
   $('#nav-late').textContent = late || '';
@@ -645,7 +645,7 @@ function promptBox(title, placeholder, value) {
         const ok = () => { done = true; const v = $('#pb-in', m).value.trim(); closeModal(); res(v); };
         $('#pb-ok', m).onclick = ok;
         $('#pb-in', m).onkeydown = (e) => { if (e.key === 'Enter') ok(); };
-        $$('[data-close]', m).forEach((b) => b.addEventListener('click', () => { if (!done) res(''); }));
+        $$('[data-close]', m).forEach((b) => b.addEventListener('click', () => { if (!done) res(null); }));
       }
     });
   });
@@ -1534,34 +1534,163 @@ async function linkFromPath(p) {
   return { name, type: isDir ? 'dossier' : /\.(exe|bat|cmd|appref-ms|lnk)$/i.test(p) ? 'appli' : 'fichier', target: p, args: '', cwd: '' };
 }
 const LINK_ICONS = { dossier: '📁', fichier: '📄', appli: '🧩', web: '🌐' };
+// ---- réglages d'affichage de la page Liens (taille, disposition, intitulés…)
+const LV_DEF = { title: 'Liens utiles', size: 'normal', width: 320, cols: 0, sort: 'manuel', showTarget: true, showIcons: true, showCount: true, showEmpty: true, showHidden: false, noTheme: 'Sans thème', order: [], hidden: [], collapsed: [], wide: [], alias: {} };
+function lv() {
+  const v = D.settings.linksView && typeof D.settings.linksView === 'object' ? D.settings.linksView : (D.settings.linksView = {});
+  for (const k in LV_DEF) if (v[k] === undefined) v[k] = JSON.parse(JSON.stringify(LV_DEF[k]));
+  ['order', 'hidden', 'collapsed', 'wide'].forEach((k) => { if (!Array.isArray(v[k])) v[k] = []; });
+  if (!v.alias || typeof v.alias !== 'object') v.alias = {};
+  return v;
+}
+const LV_SIZES = [['mini', 'Mini'], ['compact', 'Compacte'], ['normal', 'Normale'], ['grand', 'Grande']];
+const toggleIn = (arr, id, on) => { const i = arr.indexOf(id); if (on && i < 0) arr.push(id); if (!on && i >= 0) arr.splice(i, 1); };
+function applyLinksTitle() {
+  const v = lv();
+  $('#view-links h1').textContent = v.title || LV_DEF.title;
+  const nav = $('.nav[data-view="links"]'); if (nav) nav.innerHTML = `<span class="ico">🔗</span> ${U.esc(v.title || LV_DEF.title)}`;
+}
+/** Encarts (un par thème + « Sans thème ») dans l'ordre choisi par l'utilisateur. */
+function linkGroups() {
+  const v = lv();
+  const all = [...D.settings.themes.map((t) => ({ id: t.id, theme: t.name, color: t.color })), { id: '', theme: v.noTheme || LV_DEF.noTheme, color: '#64748b' }];
+  all.forEach((g, i) => { g.name = v.alias[g.id] || g.theme; g.rank = v.order.indexOf(g.id) < 0 ? 1e4 + i : v.order.indexOf(g.id); });
+  return all.sort((a, b) => a.rank - b.rank);
+}
+function moveGroup(id, to) {
+  const v = lv(); const ids = linkGroups().map((g) => g.id);
+  const from = ids.indexOf(id); if (from < 0) return;
+  const tgt = typeof to === 'string' ? ids.indexOf(to) : -1; // déposé sur un encart : prend sa place
+  ids.splice(from, 1);
+  let at = typeof to === 'number' ? Math.max(0, Math.min(ids.length, from + to)) : to === 'start' ? 0 : to === 'end' ? ids.length : tgt < 0 ? ids.length : tgt;
+  ids.splice(at, 0, id); v.order = ids;
+}
+const linkShowsTarget = (l, v) => (l.showTarget === undefined ? v.showTarget : l.showTarget);
 let linkQ = '';
 function renderLinks() {
+  const v = lv(); applyLinksTitle();
   const q = U.norm(linkQ);
-  const groups = [...D.settings.themes.map((t) => ({ id: t.id, name: t.name, color: t.color })), { id: '', name: 'Sans thème', color: '#64748b' }];
-  const list = D.links.filter((l) => !q || U.norm(l.name + ' ' + l.target).includes(q));
+  const grid = $('#links-grid');
+  grid.className = 'links-grid sz-' + v.size + (v.showIcons ? '' : ' no-ic');
+  grid.style.gridTemplateColumns = +v.cols ? `repeat(${+v.cols}, minmax(0, 1fr))` : `repeat(auto-fill, minmax(${Math.max(160, +v.width || 320)}px, 1fr))`;
+  const list = D.links.filter((l) => (!l.hidden || v.showHidden) && (!q || U.norm(l.name + ' ' + l.target).includes(q)));
+  const nHid = D.links.filter((l) => l.hidden).length, gHid = v.hidden.length;
   let html = '';
-  for (const g of groups) {
-    const items = list.filter((l) => (U.themeOf(D.settings, l.theme) ? l.theme : '') === g.id);
-    if (!items.length && (g.id === '' || q)) continue;
-    html += `<div class="lgroup" data-theme="${g.id}" style="--c:${g.color};--cbg:${U.hexA(g.color, 0.15)}">
-      <h3><i></i>${U.esc(g.name)}<small>${items.length}</small><button class="icon-btn" data-addto="${g.id}" title="Ajouter un lien dans ce thème">＋</button></h3>
-      ${items.map((l) => `<div class="link" draggable="true" data-id="${l.id}" title="${U.esc(l.target)}">
-        <div class="li">${LINK_ICONS[l.type] || '🔗'}</div>
-        <div class="ln"><b>${U.esc(l.name)}</b><small>${U.esc(l.target)}${l.args ? ' ' + U.esc(l.args) : ''}</small></div>
+  for (const g of linkGroups()) {
+    const gHidden = v.hidden.includes(g.id);
+    if (gHidden && !v.showHidden) continue;
+    let items = list.filter((l) => (U.themeOf(D.settings, l.theme) ? l.theme : '') === g.id);
+    if (v.sort === 'nom') items = [...items].sort((a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }));
+    if (!items.length && (g.id === '' || q || !v.showEmpty)) continue;
+    const coll = v.collapsed.includes(g.id) && !q;
+    html += `<div class="lgroup${coll ? ' coll' : ''}${gHidden ? ' lhid' : ''}" data-theme="${g.id}" style="--c:${g.color};--cbg:${U.hexA(g.color, 0.15)}${v.wide.includes(g.id) && !+v.cols ? ';grid-column:span 2' : ''}">
+      <h3 draggable="true" title="Glisser pour déplacer l'encart · double-clic pour renommer · clic droit pour les options"><button class="icon-btn gtog" data-gact="toggle" title="${coll ? 'Déplier' : 'Réduire'}">${coll ? '▸' : '▾'}</button><i></i><span class="gname">${U.esc(g.name)}${gHidden ? ' <em>(masqué)</em>' : ''}</span>${v.showCount ? `<small>${items.length}</small>` : '<small></small>'}<button class="icon-btn" data-gact="menu" title="Options de l'encart">⋯</button><button class="icon-btn" data-addto="${g.id}" title="Ajouter un lien dans ce thème">＋</button></h3>
+      ${coll ? '' : items.map((l) => `<div class="link${l.hidden ? ' lhid' : ''}" draggable="true" data-id="${l.id}" title="${U.esc(l.target)}${l.args ? ' ' + U.esc(l.args) : ''}">
+        ${v.showIcons ? `<div class="li">${U.esc(l.icon || LINK_ICONS[l.type] || '🔗')}</div>` : ''}
+        <div class="ln"><b>${U.esc(l.name)}${l.hidden ? ' <em>(masqué)</em>' : ''}</b>${linkShowsTarget(l, v) ? `<small>${U.esc(l.target)}${l.args ? ' ' + U.esc(l.args) : ''}</small>` : ''}</div>
         <div class="acts"><button class="icon-btn" data-lact="edit" title="Modifier">✎</button><button class="icon-btn" data-lact="del" title="Supprimer">🗑</button></div>
       </div>`).join('') || '<div class="drop-hint" style="margin:10px;border-width:1px">Glissez un élément ici</div>'}
     </div>`;
   }
   if (!html) html = `<div class="empty card" style="grid-column:1/-1"><div class="big">🔗</div>Aucun lien${q ? ' ne correspond' : ''}.</div>`;
+  if ((nHid || gHid) && !v.showHidden) html += `<div class="status-line" style="grid-column:1/-1">👁 ${[nHid ? nHid + ' lien(s) masqué(s)' : '', gHid ? gHid + ' encart(s) masqué(s)' : ''].filter(Boolean).join(' et ')} — <a href="#" id="lv-showhid" style="color:var(--accent2)">afficher</a></div>`;
   html += '<div class="drop-hint" id="drop-any" style="grid-column:1/-1">Déposez ici des dossiers, fichiers, applications (.exe / raccourcis) ou adresses web pour les ajouter</div>';
-  $('#links-grid').innerHTML = html;
+  grid.innerHTML = html;
 }
 $('#link-search').oninput = (e) => { linkQ = e.target.value; renderLinks(); };
 $('#btn-new-link').onclick = () => editLink();
 $('#btn-new-ltheme').onclick = async () => { const id = await newTheme(); if (id) renderLinks(); };
+function placeCtx(x, y) { ctx.hidden = false; const r = ctx.getBoundingClientRect(); ctx.style.left = Math.max(8, Math.min(x, innerWidth - r.width - 8)) + 'px'; ctx.style.top = Math.max(8, Math.min(y, innerHeight - r.height - 8)) + 'px'; }
+async function renameGroup(id) {
+  const v = lv(); const g = linkGroups().find((x) => x.id === id); if (!g) return;
+  const n = await promptBox('Intitulé de l\'encart (vide = nom du thème)', g.theme, v.alias[id] || '');
+  if (n === null || n === undefined) return;
+  if (n.trim() && n.trim() !== g.theme) v.alias[id] = n.trim(); else delete v.alias[id];
+  save(); renderLinks();
+}
+function openGroupMenu(id, x, y) {
+  const v = lv(); const g = linkGroups().find((z) => z.id === id); if (!g) return;
+  const th = D.settings.themes.find((t) => t.id === id);
+  const coll = v.collapsed.includes(id), wide = v.wide.includes(id), hid = v.hidden.includes(id);
+  ctx.innerHTML = `<div class="pop-title">${U.esc(g.name)}</div>
+    <button class="pop-item" data-g="toggle">${coll ? '▸ Déplier l\'encart' : '▾ Réduire l\'encart'}</button>
+    <button class="pop-item" data-g="wide">${wide ? '⬌ Largeur simple' : '⬌ Largeur double'}</button>
+    <div class="pop-sec">Position</div>
+    <button class="pop-item" data-g="start">⇤ En premier</button>
+    <button class="pop-item" data-g="prev">← Avant (gauche / haut)</button>
+    <button class="pop-item" data-g="next">→ Après (droite / bas)</button>
+    <button class="pop-item" data-g="end">⇥ En dernier</button>
+    <div class="pop-sec">Intitulé</div>
+    <button class="pop-item" data-g="rename">✎ Renommer l'encart…</button>
+    ${v.alias[id] ? '<button class="pop-item" data-g="unalias">↺ Reprendre le nom du thème</button>' : ''}
+    ${th ? `<label class="pop-item">🎨 Couleur du thème <input type="color" id="lg-color" value="${th.color}" style="float:right;width:34px;height:20px;border:0;padding:0;background:none"></label>` : ''}
+    <div class="pop-sep"></div>
+    <button class="pop-item" data-g="hide">${hid ? '👁 Afficher cet encart' : '🙈 Masquer cet encart'}</button>
+    <button class="pop-item" data-g="add">＋ Ajouter un lien ici</button>
+    <button class="pop-item" data-g="look">⚙ Affichage de la page…</button>`;
+  placeCtx(x, y);
+  ctx.onclick = (e) => {
+    const b = e.target.closest('button[data-g]'); if (!b) return;
+    const a = b.dataset.g; hideCtx();
+    if (a === 'toggle') toggleIn(v.collapsed, id, !coll);
+    else if (a === 'wide') toggleIn(v.wide, id, !wide);
+    else if (a === 'start' || a === 'end') moveGroup(id, a);
+    else if (a === 'prev') moveGroup(id, -1);
+    else if (a === 'next') moveGroup(id, 1);
+    else if (a === 'rename') return renameGroup(id);
+    else if (a === 'unalias') delete v.alias[id];
+    else if (a === 'hide') { toggleIn(v.hidden, id, !hid); if (!hid) toast('Encart masqué — « ⚙ Affichage » pour le réafficher'); }
+    else if (a === 'add') return editLink(null, { theme: id });
+    else if (a === 'look') return openLinksLook();
+    save(); renderLinks();
+  };
+  const c = $('#lg-color', ctx); if (c) c.oninput = (e) => { th.color = e.target.value; save(); renderAll(); };
+}
+function openLinkMenu(l, x, y) {
+  const v = lv(); const shows = linkShowsTarget(l, v);
+  ctx.innerHTML = `<div class="pop-title">${U.esc(l.name)}</div>
+    <button class="pop-item" data-k="open">↗ Ouvrir</button>
+    <button class="pop-item" data-k="edit">✎ Modifier…</button>
+    <button class="pop-item" data-k="rename">🏷 Renommer (intitulé affiché)…</button>
+    <button class="pop-item" data-k="icon">🙂 Changer l'icône…</button>
+    <div class="pop-sep"></div>
+    <button class="pop-item" data-k="target">${shows ? '🔗 Ne pas afficher le chemin / l\'adresse' : '🔗 Afficher le chemin / l\'adresse'}</button>
+    ${l.showTarget !== undefined ? '<button class="pop-item" data-k="tdef">↺ Chemin : suivre le réglage général</button>' : ''}
+    <button class="pop-item" data-k="hide">${l.hidden ? '👁 Afficher ce lien' : '🙈 Masquer ce lien'}</button>
+    <button class="pop-item" data-k="copy">📋 Copier le chemin / l'adresse</button>
+    <button class="pop-item" data-k="del" style="color:var(--red)">🗑 Supprimer</button>`;
+  placeCtx(x, y);
+  ctx.onclick = async (e) => {
+    const b = e.target.closest('button[data-k]'); if (!b) return;
+    const k = b.dataset.k; hideCtx();
+    if (k === 'open') { const r = await api.openLink(l); if (!r.ok) toast('Impossible d\'ouvrir : ' + (r.error || l.target), 'err'); return; }
+    if (k === 'edit') return editLink(l);
+    if (k === 'rename') { const n = await promptBox('Intitulé du lien', '', l.name); if (n && n.trim()) { l.name = n.trim(); commit(); } return; }
+    if (k === 'icon') { const n = await promptBox('Icône (un emoji ; vide = icône du type)', '📌', l.icon || ''); if (n === null || n === undefined) return; if (n.trim()) l.icon = [...n.trim()].slice(0, 2).join(''); else delete l.icon; return commit(); }
+    if (k === 'target') { l.showTarget = !shows; if (l.showTarget === v.showTarget) delete l.showTarget; }
+    if (k === 'tdef') delete l.showTarget;
+    if (k === 'hide') { l.hidden = !l.hidden; if (!l.hidden) delete l.hidden; else toast('Lien masqué — « ⚙ Affichage » → Afficher les éléments masqués'); }
+    if (k === 'copy') { try { await navigator.clipboard.writeText(l.target + (l.args ? ' ' + l.args : '')); toast('Copié', 'ok'); } catch (_) { toast('Copie impossible', 'err'); } return; }
+    if (k === 'del') { if (await confirmBox(`Supprimer le lien « ${U.esc(l.name)} » ?`, 'Supprimer', true)) { D.links = D.links.filter((z) => z !== l); commit(); } return; }
+    commit();
+  };
+}
+$('#links-grid').addEventListener('contextmenu', (e) => {
+  const h = e.target.closest('.lgroup h3'); const el = e.target.closest('.link');
+  if (el) { const l = D.links.find((x) => x.id === el.dataset.id); if (l) { e.preventDefault(); openLinkMenu(l, e.clientX, e.clientY); } return; }
+  if (h) { e.preventDefault(); openGroupMenu(h.parentElement.dataset.theme, e.clientX, e.clientY); }
+});
+$('#links-grid').addEventListener('dblclick', (e) => { const h = e.target.closest('.lgroup h3'); if (h && !e.target.closest('button')) renameGroup(h.parentElement.dataset.theme); });
 $('#links-grid').addEventListener('click', async (e) => {
+  if (e.target.id === 'lv-showhid') { e.preventDefault(); lv().showHidden = true; save(); return renderLinks(); }
   const add = e.target.closest('[data-addto]');
   if (add) return editLink(null, { theme: add.dataset.addto });
+  const ga = e.target.closest('[data-gact]');
+  if (ga) {
+    const id = ga.closest('.lgroup').dataset.theme;
+    if (ga.dataset.gact === 'menu') { const r = ga.getBoundingClientRect(); return openGroupMenu(id, r.left, r.bottom + 4); }
+    const v = lv(); toggleIn(v.collapsed, id, !v.collapsed.includes(id)); save(); return renderLinks();
+  }
   const el = e.target.closest('.link'); if (!el) return;
   const l = D.links.find((x) => x.id === el.dataset.id); if (!l) return;
   const act = e.target.closest('[data-lact]')?.dataset.lact;
@@ -1570,12 +1699,14 @@ $('#links-grid').addEventListener('click', async (e) => {
   const r = await api.openLink(l);
   if (!r.ok) toast('Impossible d\'ouvrir : ' + (r.error || l.target), 'err');
 });
-// glisser-déposer (réorganisation + ajout depuis l'Explorateur / le navigateur)
+// glisser-déposer (réorganisation des liens et des encarts + ajout depuis l'Explorateur / le navigateur)
 $('#links-grid').addEventListener('dragstart', (e) => {
+  const h = e.target.closest && e.target.closest('.lgroup h3');
+  if (h) { e.dataTransfer.setData('application/x-lgroup', h.parentElement.dataset.theme); e.dataTransfer.effectAllowed = 'move'; h.parentElement.classList.add('dragging'); return; }
   const el = e.target.closest('.link'); if (!el) return;
   e.dataTransfer.setData('application/x-link', el.dataset.id); e.dataTransfer.effectAllowed = 'move'; el.classList.add('dragging');
 });
-$('#links-grid').addEventListener('dragend', () => $$('.link.dragging').forEach((x) => x.classList.remove('dragging')));
+$('#links-grid').addEventListener('dragend', () => $$('.link.dragging, .lgroup.dragging').forEach((x) => x.classList.remove('dragging')));
 $('#links-grid').addEventListener('dragover', (e) => {
   const g = e.target.closest('.lgroup, #drop-any'); if (!g) return;
   e.preventDefault(); $$('.lgroup.drop, .drop-hint.over').forEach((x) => x.classList.remove('drop', 'over'));
@@ -1586,6 +1717,11 @@ $('#links-grid').addEventListener('drop', async (e) => {
   const g = e.target.closest('.lgroup, #drop-any'); if (!g) return;
   e.preventDefault(); $$('.lgroup.drop, .drop-hint.over').forEach((x) => x.classList.remove('drop', 'over'));
   const theme = g.dataset.theme ?? '';
+  const movingGroup = e.dataTransfer.types.includes('application/x-lgroup') ? e.dataTransfer.getData('application/x-lgroup') : null;
+  if (movingGroup !== null) {
+    if (g.dataset.theme !== undefined && g.dataset.theme !== movingGroup) { moveGroup(movingGroup, g.dataset.theme); save(); renderLinks(); }
+    return;
+  }
   const moving = e.dataTransfer.getData('application/x-link');
   if (moving) {
     const l = D.links.find((x) => x.id === moving);
@@ -1618,6 +1754,70 @@ $('#links-grid').addEventListener('drop', async (e) => {
   }
 });
 
+// ---- panneau « ⚙ Affichage » de la page Liens
+const lvPop = document.createElement('div'); lvPop.id = 'lv-look'; lvPop.className = 'popover'; lvPop.hidden = true; document.body.appendChild(lvPop);
+document.addEventListener('mousedown', (e) => { if (!lvPop.hidden && !lvPop.contains(e.target) && !e.target.closest('#btn-links-look') && !e.target.closest('.modal-bg')) lvPop.hidden = true; });
+function openLinksLook() {
+  const v = lv();
+  const sel = (k, opts) => `<select data-v="${k}">${opts.map(([val, l]) => `<option value="${val}" ${String(v[k]) === String(val) ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+  const chk = (k, l) => `<div class="lk"><label class="chk"><input type="checkbox" data-v="${k}" ${v[k] ? 'checked' : ''}> ${l}</label></div>`;
+  const groups = linkGroups();
+  lvPop.innerHTML = `<div class="pop-title">⚙ Affichage des liens</div>
+    <div class="lk"><label>Intitulé de la page</label><input type="text" data-v="title" value="${U.esc(v.title)}" style="flex:1;min-width:0"></div>
+    <div class="lk"><label>Taille des encarts</label>${sel('size', LV_SIZES)}</div>
+    <div class="lk"><label>Colonnes</label>${sel('cols', [['0', 'Automatique'], ['1', '1'], ['2', '2'], ['3', '3'], ['4', '4'], ['5', '5'], ['6', '6']])}</div>
+    <div class="lk" ${+v.cols ? 'style="opacity:.45"' : ''}><label>Largeur mini</label><input type="range" min="180" max="560" step="10" value="${v.width}" data-v="width" data-num ${+v.cols ? 'disabled' : ''}><small style="width:44px;text-align:right">${v.width} px</small></div>
+    <div class="lk"><label>Ordre des liens</label>${sel('sort', [['manuel', 'Manuel (glisser-déposer)'], ['nom', 'Alphabétique']])}</div>
+    ${chk('showTarget', 'Afficher le chemin / l\'adresse sous le nom')}
+    ${chk('showIcons', 'Afficher les icônes')}
+    ${chk('showCount', 'Afficher le nombre de liens par encart')}
+    ${chk('showEmpty', 'Afficher les thèmes sans lien')}
+    ${chk('showHidden', 'Afficher les liens et encarts masqués')}
+    <div class="pop-sec">Position et visibilité des encarts</div>
+    <div class="lv-order">${groups.map((g, i) => `<div class="lv-row" data-id="${g.id}" style="--c:${g.color}">
+      <input type="checkbox" data-vis title="Afficher / masquer cet encart" ${v.hidden.includes(g.id) ? '' : 'checked'}><i></i>
+      <input type="text" data-alias value="${U.esc(v.alias[g.id] || '')}" placeholder="${U.esc(g.theme)}" title="Intitulé de l'encart (vide = nom du thème)">
+      <button class="icon-btn" data-mv="-1" ${i ? '' : 'disabled'} title="Monter / vers la gauche">▲</button><button class="icon-btn" data-mv="1" ${i < groups.length - 1 ? '' : 'disabled'} title="Descendre / vers la droite">▼</button>
+      <button class="icon-btn" data-coll title="${v.collapsed.includes(g.id) ? 'Déplier' : 'Réduire'}">${v.collapsed.includes(g.id) ? '▸' : '▾'}</button></div>`).join('')}</div>
+    <div class="pop-sep"></div>
+    <div class="lk" style="justify-content:space-between"><button class="btn small" id="lv-collall">▸ Tout réduire</button><button class="btn small" id="lv-expall">▾ Tout déplier</button><button class="btn small" id="lv-reset">Réinitialiser</button></div>
+    <div class="status-line" style="font-size:11.5px">Astuces : glissez le titre d'un encart pour le déplacer, double-cliquez dessus pour le renommer ; clic droit sur un lien pour le masquer, le renommer ou cacher son chemin.</div>`;
+  const btn = $('#btn-links-look').getBoundingClientRect();
+  lvPop.hidden = false;
+  lvPop.style.top = (btn.bottom + 6) + 'px';
+  lvPop.style.left = Math.max(8, Math.min(btn.left, innerWidth - lvPop.offsetWidth - 10)) + 'px';
+}
+lvPop.addEventListener('input', (e) => {
+  const v = lv(); const t = e.target;
+  if (t.dataset.alias !== undefined) {
+    const id = t.closest('.lv-row').dataset.id; const val = t.value.trim();
+    const g = linkGroups().find((x) => x.id === id);
+    if (val && (!g || val !== g.theme)) v.alias[id] = val; else delete v.alias[id];
+    save(); return renderLinks();
+  }
+  const k = t.dataset.v; if (!k) return;
+  v[k] = t.type === 'checkbox' ? t.checked : t.dataset.num !== undefined ? +t.value : t.value;
+  if (k === 'width') t.nextElementSibling.textContent = t.value + ' px';
+  save(); renderLinks();
+  if (k === 'cols' || k === 'showHidden' || k === 'showEmpty') openLinksLook();
+});
+lvPop.addEventListener('change', (e) => {
+  if (e.target.dataset.vis === undefined) return;
+  const v = lv(); toggleIn(v.hidden, e.target.closest('.lv-row').dataset.id, !e.target.checked); save(); renderLinks();
+});
+lvPop.addEventListener('click', (e) => {
+  const v = lv(); const b = e.target.closest('button'); if (!b) return;
+  const row = b.closest('.lv-row');
+  if (row && b.dataset.mv) moveGroup(row.dataset.id, +b.dataset.mv);
+  else if (row && b.dataset.coll !== undefined) toggleIn(v.collapsed, row.dataset.id, !v.collapsed.includes(row.dataset.id));
+  else if (b.id === 'lv-collall') v.collapsed = linkGroups().map((g) => g.id);
+  else if (b.id === 'lv-expall') v.collapsed = [];
+  else if (b.id === 'lv-reset') { D.settings.linksView = JSON.parse(JSON.stringify(LV_DEF)); }
+  else return;
+  save(); renderLinks(); openLinksLook();
+});
+$('#btn-links-look').onclick = () => { if (lvPop.hidden) openLinksLook(); else lvPop.hidden = true; };
+
 function editLink(l, preset) {
   const isNew = !l;
   const x = l ? { ...l } : { id: U.uid(), name: '', type: 'web', target: '', theme: (preset && preset.theme) ?? (D.settings.themes[0] || {}).id ?? '' };
@@ -1636,7 +1836,13 @@ function editLink(l, preset) {
       <label class="field"><span id="l-tl">Adresse / chemin *</span>
         <div style="display:flex;gap:8px"><input type="text" id="l-target" value="${U.esc(x.target)}" style="flex:1" placeholder="https://…  ou  C:\\Dossier  ou  \\\\serveur\\partage"><button class="btn" id="l-browse">Parcourir…</button></div></label>
       <div class="grid2" id="l-appf"><label class="field"><span>Arguments (facultatif)</span><input type="text" id="l-args" value="${U.esc(x.args || '')}" placeholder="ex. /v:serveur01"></label><label class="field"><span>Dossier de démarrage (facultatif)</span><input type="text" id="l-cwd" value="${U.esc(x.cwd || '')}"></label></div>
-      <label class="field"><span>Thème</span><select id="l-theme">${themeOptions(x.theme, true, '', true)}</select></label>
+      <div class="grid2"><label class="field"><span>Thème</span><select id="l-theme">${themeOptions(x.theme, true, '', true)}</select></label>
+        <label class="field"><span>Icône (emoji, facultatif)</span><input type="text" id="l-icon" value="${U.esc(x.icon || '')}" placeholder="${LINK_ICONS[x.type] || '🔗'}  (par défaut selon le type)"></label></div>
+      <div class="grid2"><label class="field"><span>Chemin / adresse sous le nom</span><select id="l-showt">
+          <option value="" ${x.showTarget === undefined ? 'selected' : ''}>Selon le réglage d'affichage</option>
+          <option value="1" ${x.showTarget === true ? 'selected' : ''}>Toujours afficher</option>
+          <option value="0" ${x.showTarget === false ? 'selected' : ''}>Ne pas afficher</option></select></label>
+        <div class="field"><span>Visibilité</span><label class="chk" style="height:36px"><input type="checkbox" id="l-hidden" ${x.hidden ? 'checked' : ''}> Masquer ce lien de la page</label></div></div>
       <div class="status-line" id="l-info">Les variables d'environnement sont acceptées (ex. <code>%USERPROFILE%\\Documents</code>). Un raccourci (.lnk, .url) est automatiquement remplacé par sa cible réelle. Pour une application : chemin du .exe ou commande simple (notepad, calc.exe…).</div>`,
     footer: `<button class="btn" id="l-test">Tester</button><div class="spacer"></div><button class="btn" data-close>Annuler</button><button class="btn primary" id="l-ok">${isNew ? 'Ajouter' : 'Enregistrer'}</button>`,
     onMount: (m) => {
@@ -1657,7 +1863,7 @@ function editLink(l, preset) {
       // glisser un fichier ou un raccourci directement sur la fiche
       m.addEventListener('dragover', (e) => e.preventDefault());
       m.addEventListener('drop', async (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; const p = f && api.pathForFile(f); if (p) await applyShortcut(p); });
-      const read = () => { const y = { ...x, name: $('#l-name', m).value.trim(), type: $('#l-type', m).value, target: $('#l-target', m).value.trim(), theme: $('#l-theme', m).value, args: $('#l-args', m).value.trim(), cwd: $('#l-cwd', m).value.trim() }; if (y.type !== 'appli' || !y.args) delete y.args; if (y.type !== 'appli' || !y.cwd) delete y.cwd; return y; };
+      const read = () => { const y = { ...x, name: $('#l-name', m).value.trim(), type: $('#l-type', m).value, target: $('#l-target', m).value.trim(), theme: $('#l-theme', m).value, args: $('#l-args', m).value.trim(), cwd: $('#l-cwd', m).value.trim(), icon: [...$('#l-icon', m).value.trim()].slice(0, 2).join(''), hidden: $('#l-hidden', m).checked, showTarget: { '1': true, '0': false }[$('#l-showt', m).value] }; if (y.type !== 'appli' || !y.args) delete y.args; if (y.type !== 'appli' || !y.cwd) delete y.cwd; ['icon', 'hidden', 'showTarget'].forEach((k) => { if (y[k] === '' || y[k] === false && k === 'hidden' || y[k] === undefined) delete y[k]; }); return y; };
       $('#l-test', m).onclick = async () => { const r = await api.openLink(read()); if (!r.ok) toast('Échec : ' + r.error, 'err'); };
       $('#l-ok', m).onclick = async () => {
         if (isShortcutPath($('#l-target', m).value.trim())) await applyShortcut($('#l-target', m).value.trim());
@@ -1665,7 +1871,7 @@ function editLink(l, preset) {
         if (!y.target) return toast('L\'adresse ou le chemin est obligatoire', 'err');
         if (!y.name) { try { y.name = y.type === 'web' ? new URL(/^[a-z]+:/i.test(y.target) ? y.target : 'https://' + y.target).hostname : y.target.split(/[\\/]/).filter(Boolean).pop(); } catch (_) { y.name = y.target; } }
         if (y.type === 'web' && !/^[a-z][a-z0-9+.-]*:/i.test(y.target)) y.target = 'https://' + y.target;
-        if (isNew) D.links.push(y); else { Object.assign(l, y); if (!y.args) delete l.args; if (!y.cwd) delete l.cwd; }
+        if (isNew) D.links.push(y); else { Object.assign(l, y); ['args', 'cwd', 'icon', 'hidden', 'showTarget'].forEach((k) => { if (!(k in y)) delete l[k]; }); }
         closeModal(); commit();
       };
     }
