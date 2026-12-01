@@ -48,7 +48,8 @@ Toute l'équipe travaille sur les mêmes tâches, le même planning, les mêmes 
 2. **Chaque collègue** : même chemin, même dossier → *Rejoindre*.
 - **Mon espace** (sur votre poste) : Ma journée, Mes tâches (attribuées à moi ou à un de mes groupes, et mes tâches privées 🔒), Mails à traiter, Mes rendez-vous, Mes liens. Tous les réglages d'apparence et d'organisation restent personnels.
 - **Équipe** (dossier commun) : tâches d'équipe, Kanban, calendrier, planning, absences, documents utiles, liens communs, carnet d'adresses, équipe, hiérarchie, groupes, thèmes.
-- Seuls les **responsables** suppriment, archivent et gèrent l'équipe ; chaque modification est tracée (🕘 Historique) et les suppressions vont dans une **corbeille** restaurable.
+- Tout le monde ajoute et modifie les tâches d'équipe, mais ces changements sont **soumis à l'approbation** d'un responsable (menu ✅ Approbations) ; seuls les **responsables attribuent** les tâches, suppriment, archivent et gèrent l'équipe. Chaque modification est tracée (🕘 Historique) et les suppressions vont dans une **corbeille** restaurable.
+- **Absences et contraintes** : journée en 5 créneaux (8 h 30 – 17 h, réglable), liste des absences/contraintes dans Configuration → 🌴 Absences, commentaire, coche « pris en compte » par un responsable, feuille d'absence PDF (modèle provisoire).
 - Hors réseau, l'application continue avec la dernière version connue ; les modifications partent au retour du réseau.
 
 ## Fiche d'une tâche

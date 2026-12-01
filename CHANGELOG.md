@@ -1,5 +1,11 @@
 # Historique des versions
 
+## 3.1.0
+- **Approbation des modifications** : les ajouts et modifications de tâches d'équipe par un membre deviennent des **propositions** (regroupées par tâche et par auteur), appliquées seulement quand un responsable les approuve. Menu **✅ Approbations** (avant → après, approuver, refuser avec motif, tout approuver), badge ⏳ sur les tâches, bloc d'approbation dans la fiche, « Mes propositions » et notification de la décision à l'auteur. Réglages : activer, nouvelles tâches, dispenses (avancement/étapes, terminer, notes/pièces jointes).
+- **Attribution réservée aux responsables** (fiche, sous-tâches, sélection multiple, Kanban par personne, ajout rapide).
+- **Absences et contraintes** : journée découpée en **créneaux** (par défaut 5, de 8 h 30 à 17 h, réglables), **liste des absences et des contraintes** dans Configuration → 🌴 Absences, saisie au créneau près (glisser), **commentaire**, coche **✔ pris en compte** par un responsable (retirée si la saisie change), absents et contraintes du jour.
+- **📄 Feuille d'absence** en PDF (modèle provisoire, en attente du modèle officiel).
+
 ## 3.0.0 — version partagée
 - **Version partagée** : un dossier commun (partage réseau, SharePoint/OneDrive synchronisé) réunit l'équipe, sans serveur. Un fichier par élément, fusion champ par champ des modifications simultanées, fonctionnement hors connexion avec envoi différé, cache local.
 - **Mon espace** : Ma journée, **Mes tâches** (attribuées directement ou via un groupe, tâches privées 🔒), **Mails à traiter**, **Mes rendez-vous** (Outlook, création d'une tâche de préparation), **Mes liens**.

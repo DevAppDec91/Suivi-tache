@@ -21,11 +21,14 @@ const fs = require('fs');
 const fsp = fs.promises;
 const path = require('path');
 
-const KINDS = { tasks: 'taches', links: 'liens', docs: 'documents', contacts: 'contacts', absences: 'absences' };
-const KIND_LABEL = { tasks: 'tâche', links: 'lien', docs: 'document', contacts: 'contact', absences: 'absence' };
+const KINDS = { tasks: 'taches', links: 'liens', docs: 'documents', contacts: 'contacts', absences: 'absences', proposals: 'propositions' };
+const KIND_LABEL = { tasks: 'tâche', links: 'lien', docs: 'document', contacts: 'contact', absences: 'absence', proposals: 'proposition' };
 const SETTINGS_FILE = 'equipe.json';
 /** Réglages communs : 'mgr' = modifiables seulement par un responsable, 'all' = par tous. */
-const SHARED_SETTINGS = { team: 'mgr', hierarchy: 'mgr', groups: 'mgr', noteAssoc: 'mgr', subtasks: 'mgr', themes: 'all' };
+const SHARED_SETTINGS = { team: 'mgr', hierarchy: 'mgr', groups: 'mgr', noteAssoc: 'mgr', subtasks: 'mgr', themes: 'all', approval: 'mgr', absConfig: 'mgr', absTypes: 'mgr' };
+/** Champs qu'un membre peut modifier sans approbation, selon les réglages « exempt » des responsables. */
+const EXEMPT = { progress: ['progress', 'steps', 'stage', 'progressBefore'], done: ['done', 'doneAt', 'autoDone'], notes: ['notes', 'attachments'] };
+const exemptKey = (k, ex) => (ex || []).some((g) => (EXEMPT[g] || []).includes(k));
 /** Champs propres à chaque personne (apparence, organisation, « Ma journée », rappels) : jamais partagés. */
 const PERSONAL_FIELDS = {
   tasks: ['myDay', 'reminders', 'color', 'barStyle'],
@@ -281,6 +284,11 @@ class SharedSpace {
     const local = {};
     let changed = false;
     const who = { _u: ctx.user, _by: ctx.name, _at: now };
+    const member = !ctx.isManager; // membre (non responsable) d'une équipe qui a des responsables
+    const appr = member && ctx.approval && ctx.approval.enabled ? ctx.approval : null;
+    const proposed = [];
+    const fresh = new Set(); // propositions créées pendant cet enregistrement
+    const canAssignNote = (t) => t.noteFor && (t.assignees || []).every((id) => (ctx.hierIds || []).includes(id));
     for (const kind in KINDS) {
       const P = Array.isArray(db[kind]) ? db[kind] : [];
       local[kind] = [];
@@ -303,6 +311,17 @@ class SharedSpace {
         const b = clean(it, kind);
         if (!cur) {
           if (this.gone.has(kind + ':' + it.id) && !ctx.isManager) { rejected.push({ kind, id: it.id, title: titleOf(it), reason: 'gone' }); continue; }
+          if (kind === 'tasks' && member) {
+            // seuls les responsables attribuent (sauf la note associée automatique pour la hiérarchie)
+            if ((b.assignees || []).length && !canAssignNote(b)) { b.assignees = []; rejected.push({ kind, id: it.id, title: titleOf(it), reason: 'assign', soft: true }); }
+            delete b.pendingApproval;
+            if (appr && appr.newTasks !== false) {
+              b.pendingApproval = true;
+              this.newProposal({ type: 'ajout', target: it.id, title: titleOf(it), changes: {}, before: {} }, ctx, now, fresh);
+              proposed.push(titleOf(it));
+            }
+          }
+          if (kind === 'absences' && member && b.ack) delete b.ack;
           const n = { ...b, _rev: 0, _cu: ctx.user, _cby: ctx.name, _cat: it._cat || now, ...who };
           if (it._cu) { n._cu = it._cu; n._cby = it._cby; }
           this.items[kind].set(it.id, n);
@@ -322,6 +341,20 @@ class SharedSpace {
           rejected.push({ kind, id: it.id, title: titleOf(it), reason: 'archive' });
           if (!keys.length) continue;
         }
+        if (kind === 'tasks' && member) {
+          if (keys.includes('assignees')) { keys = keys.filter((k) => k !== 'assignees'); rejected.push({ kind, id: it.id, title: titleOf(it), reason: 'assign' }); }
+          keys = keys.filter((k) => k !== 'pendingApproval');
+          const draft = cur.pendingApproval && cur._cu === ctx.user; // sa propre tâche pas encore approuvée : modifiable librement
+          if (appr && !draft) {
+            const direct = keys.filter((k) => exemptKey(k, appr.exempt));
+            const prop = keys.filter((k) => !direct.includes(k));
+            if (prop.length && this.propose(it, cur, baseC, b, prop, ctx, now, fresh)) proposed.push(titleOf(cur));
+            keys = direct;
+          }
+          if (!keys.length) continue;
+        }
+        if (kind === 'absences' && member && keys.includes('ack') && b.ack !== undefined) { keys = keys.filter((k) => k !== 'ack'); rejected.push({ kind, id: it.id, title: titleOf(it), reason: 'ack' }); if (!keys.length) continue; }
+        if (kind === 'proposals' && member && (cur.user !== ctx.user || (keys.includes('status') && !['pending', 'withdrawn'].includes(b.status)))) { rejected.push({ kind, id: it.id, title: titleOf(it), reason: 'approval' }); continue; }
         const merged = { ...cur };
         for (const k of keys) { if (b[k] === undefined) delete merged[k]; else merged[k] = clone(b[k]); }
         Object.assign(merged, who);
@@ -331,7 +364,7 @@ class SharedSpace {
         changed = true;
       }
       for (const [id, cur] of [...this.items[kind]]) {
-        if (seen.has(id)) continue;
+        if (seen.has(id) || fresh.has(id)) continue;
         if (this.canDelete(kind, cur, ctx)) {
           this.items[kind].delete(id); this.gone.add(kind + ':' + id);
           this.queue({ op: 'del', kind, id, item: cur, title: titleOf(cur) });
@@ -345,6 +378,7 @@ class SharedSpace {
       for (const k in SHARED_SETTINGS) {
         const v = db.settings[k];
         if (v === undefined || same(v, this.settings[k])) continue;
+        if (this.settings[k] === undefined && member) continue; // valeur par défaut du poste : seul un responsable l'initialise
         if (this.settingsHist.some((h) => same(h[k], v))) continue; // ancienne valeur : le poste n'avait pas encore reçu la nouvelle
         if (SHARED_SETTINGS[k] === 'mgr' && !ctx.isManager) { rejected.push({ kind: 'settings', id: k, title: k, reason: 'settings' }); continue; }
         ch[k] = clone(v);
@@ -357,8 +391,34 @@ class SharedSpace {
       }
     }
     this.ctx = ctx;
+    if (fresh.size || proposed.length) changed = true;
     if (changed) { this.saveCache(); this.kick(); }
-    return { local, rejected, changed };
+    return { local, rejected, changed, proposed };
+  }
+  // ------------------------------------------------------------ propositions (approbation par un responsable)
+  newProposal(o, ctx, now, fresh) {
+    const id = 'pr-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+    const p = { id, status: 'pending', user: ctx.user, by: ctx.name, at: now, ...o, _rev: 0, _cu: ctx.user, _cby: ctx.name, _cat: now, _u: ctx.user, _by: ctx.name, _at: now };
+    this.items.proposals.set(id, p);
+    fresh.add(id);
+    this.queue({ op: 'put', kind: 'proposals', id, item: p, base: null, keys: Object.keys(clean(p)), action: o.type === 'ajout' ? 'proposition d\'ajout' : 'proposition', title: o.title });
+    return p;
+  }
+  /** Enregistre (ou complète) la proposition de modification d'un membre au lieu de modifier la tâche. */
+  propose(it, cur, baseC, b, keys, ctx, now, fresh) {
+    const changes = {}, before = {};
+    for (const k of keys) { changes[k] = b[k] === undefined ? null : clone(b[k]); before[k] = baseC[k] === undefined ? null : clone(baseC[k]); }
+    const old = [...this.items.proposals.values()].find((x) => x.status === 'pending' && x.type !== 'ajout' && x.target === it.id && x.user === ctx.user);
+    if (!old) { this.newProposal({ type: 'modification', target: it.id, title: titleOf(cur), changes, before }, ctx, now, fresh); return true; }
+    const nc = { ...old.changes, ...changes }, nb = { ...before, ...old.before };
+    for (const k of Object.keys(nc)) if (same(nc[k], nb[k])) { delete nc[k]; delete nb[k]; }
+    if (same(nc, old.changes)) return false;
+    const np = { ...old, changes: nc, before: nb, at: now, _u: ctx.user, _by: ctx.name, _at: now };
+    if (!Object.keys(nc).length) np.status = 'withdrawn';
+    this.items.proposals.set(old.id, np);
+    fresh.add(old.id);
+    this.queue({ op: 'put', kind: 'proposals', id: old.id, item: np, base: clean(old), keys: ['changes', 'before', 'at', 'status'], action: 'proposition', title: old.title });
+    return true;
   }
   canDelete(kind, cur, ctx) {
     if (ctx.isManager) return true;

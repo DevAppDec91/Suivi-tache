@@ -12,7 +12,7 @@ let saveT = null;
 let pendingSave = false;
 const UNDO = [], REDO = [];
 let lastSnap = null;
-const snapNow = () => JSON.stringify({ tasks: D.tasks, links: D.links, docs: D.docs, contacts: D.contacts, absences: D.absences, settings: D.settings });
+const snapNow = () => JSON.stringify({ tasks: D.tasks, links: D.links, docs: D.docs, contacts: D.contacts, absences: D.absences, proposals: D.proposals, settings: D.settings });
 function recordUndo() {
   const s = snapNow();
   if (lastSnap && s !== lastSnap) { UNDO.push(lastSnap); if (UNDO.length > 80) UNDO.shift(); REDO.length = 0; }
@@ -21,7 +21,7 @@ function recordUndo() {
 function save(now, noUndo) {
   clearTimeout(saveT);
   pendingSave = true;
-  const go = () => { saveT = null; if (!noUndo) recordUndo(); return api.save({ tasks: D.tasks, links: D.links, docs: D.docs, contacts: D.contacts, absences: D.absences || [], settings: D.settings }).finally(() => { if (!saveT) pendingSave = false; }); };
+  const go = () => { saveT = null; if (!noUndo) recordUndo(); return api.save({ tasks: D.tasks, links: D.links, docs: D.docs, contacts: D.contacts, absences: D.absences || [], proposals: D.proposals || [], settings: D.settings }).finally(() => { if (!saveT) pendingSave = false; }); };
   if (now) return go();
   saveT = setTimeout(go, 250);
 }
@@ -30,10 +30,11 @@ function applySnap(s) {
   if (SHM()) {
     // version partagée : on n'annule que ce que j'ai modifié moi-même ; le travail des autres est conservé
     for (const k of ['tasks', 'links', 'docs', 'contacts', 'absences']) o[k] = undoShared(D[k] || [], o[k] || [], k);
+    o.proposals = D.proposals; // les propositions ne s'annulent pas
     const keepShared = ['team', 'hierarchy', 'groups', 'noteAssoc', 'subtasks'];
     if (!isMgr()) keepShared.forEach((k) => { o.settings[k] = D.settings[k]; });
   }
-  D.tasks = o.tasks; D.links = o.links; D.docs = o.docs || []; D.contacts = o.contacts || []; D.absences = o.absences || []; D.settings = o.settings; lastSnap = snapNow(); save(true, true); SEL.clear(); renderAll();
+  D.tasks = o.tasks; D.links = o.links; D.docs = o.docs || []; D.contacts = o.contacts || []; D.absences = o.absences || []; D.proposals = o.proposals || D.proposals || []; D.settings = o.settings; lastSnap = snapNow(); save(true, true); SEL.clear(); renderAll();
 }
 function undoShared(cur, old, kind) {
   const me = SH().user;
@@ -65,7 +66,7 @@ function receiveData(d) {
   if (D) D.shared = d.shared;
   if (pendingSave) {
     if (d.shared && d.shared.enabled) { // version partagée : ajoute les nouveautés venues de l'équipe
-      for (const k of ['links', 'docs', 'contacts', 'absences']) { const ids = new Set((D[k] || []).map((x) => x.id)); (d[k] || []).forEach((x) => { if (!ids.has(x.id)) (D[k] = D[k] || []).push(x); }); }
+      for (const k of ['links', 'docs', 'contacts', 'absences', 'proposals']) { const ids = new Set((D[k] || []).map((x) => x.id)); (d[k] || []).forEach((x) => { if (!ids.has(x.id)) (D[k] = D[k] || []).push(x); }); }
     }
     D.meetings = d.meetings;
     D.settings.outlook.lastSync = d.settings.outlook.lastSync;
@@ -73,6 +74,7 @@ function receiveData(d) {
     const ids = new Set(D.tasks.map((t) => t.id));
     d.tasks.forEach((t) => { if (!ids.has(t.id)) D.tasks.push(t); });
   } else { D = d; lastSnap = snapNow(); }
+  notifyDecisions();
   if (!drag) renderAll();
 }
 function commit() { syncParents(); save(); renderAll(); }
@@ -92,6 +94,22 @@ function canDelete(o, kind) {
   return ownRecent(o);
 }
 const canArchive = (t) => !SHM() || !!t.private || isMgr();
+/** Attribution des tâches d'équipe : réservée aux responsables (version partagée). */
+const canAssign = (t) => !SHM() || isMgr() || !!(t && t.private);
+const APPR = () => ({ enabled: true, newTasks: true, exempt: [], ...(D.settings.approval || {}) });
+const needsApproval = () => SHM() && !isMgr() && APPR().enabled;
+const PROPS = () => (D.proposals = Array.isArray(D.proposals) ? D.proposals : []);
+const pendingProps = (taskId) => PROPS().filter((p) => p.status === 'pending' && (!taskId || p.target === taskId));
+/** Prévient le membre quand un responsable a statué sur ses propositions. */
+function notifyDecisions() {
+  if (!D || !SHM()) return;
+  const seen = new Set(D.settings.seenDecisions || []);
+  const mine = PROPS().filter((p) => p.user === SH().user && (p.status === 'approved' || p.status === 'rejected') && !seen.has(p.id));
+  if (!mine.length) return;
+  mine.slice(0, 4).forEach((p) => toast(`${p.status === 'approved' ? '✅ Approuvée' : '❌ Refusée'} par ${p.decidedBy || 'un responsable'} : ${p.type === 'ajout' ? 'nouvelle tâche' : 'modification de'} « ${p.title} »${p.decisionComment ? ' — ' + p.decisionComment : ''}`, p.status === 'approved' ? 'ok' : 'err'));
+  D.settings.seenDecisions = [...seen, ...mine.map((p) => p.id)].slice(-300);
+  save(false, true);
+}
 const NO_RIGHT = 'Réservé aux responsables de l\'équipe';
 function inScope(t, scope) {
   if (scope === 'mine') return isMineT(t);
@@ -141,6 +159,11 @@ function buildNav() {
   $('#nav-mails').style.background = 'var(--accent)';
   $('.nav[data-view="meetings"]').hidden = !(D.settings.outlook || {}).enabled && !(D.meetings || []).length;
   $('.nav[data-view="absences"]').hidden = !sh && !team().length;
+  const ap = $('.nav[data-view="approvals"]');
+  ap.hidden = !sh || (!APPR().enabled && !pendingProps().length);
+  const np = isMgr() ? pendingProps().length : pendingProps().filter((p) => p.user === SH().user).length;
+  $('#nav-appr').textContent = np || '';
+  $('#nav-appr').style.background = isMgr() ? '' : 'var(--accent)';
   renderShStatus();
 }
 async function showHistory(filter, title) {
@@ -307,7 +330,7 @@ document.addEventListener('mousemove', (e) => {
 });
 
 // ============================================================ Navigation
-const VIEWS = { tasks: () => renderTasks(), mytasks: () => renderTasks(), mails: () => renderTasks(), mylinks: () => renderLinks(), meetings: () => renderMeetings(), absences: () => renderAbsences(), myday: () => renderMyDay(), kanban: () => renderKanban(), calendar: () => renderCalendar(), gantt: () => renderGantt(), links: () => renderLinks(), docs: () => renderDocs(), archives: () => renderArchives(), stats: () => renderStats(), config: () => renderConfig() };
+const VIEWS = { approvals: () => renderApprovals(), tasks: () => renderTasks(), mytasks: () => renderTasks(), mails: () => renderTasks(), mylinks: () => renderLinks(), meetings: () => renderMeetings(), absences: () => renderAbsences(), myday: () => renderMyDay(), kanban: () => renderKanban(), calendar: () => renderCalendar(), gantt: () => renderGantt(), links: () => renderLinks(), docs: () => renderDocs(), archives: () => renderArchives(), stats: () => renderStats(), config: () => renderConfig() };
 const VSEC = () => ({ mytasks: 'tasks', mails: 'tasks', mylinks: 'links' }[currentView] || currentView);
 function setView(v) {
   if (!VIEWS[v]) v = 'tasks';
@@ -323,7 +346,7 @@ function setView(v) {
 }
 $$('.nav[data-view]').forEach((n) => n.addEventListener('click', () => setView(n.dataset.view)));
 $('#nav-help').onclick = () => api.openHelp(HELP_PAGE());
-const HELP_PAGE = () => ($('#modal-bg').classList.contains('open') ? 'fiche' : ({ tasks: 'taches', mytasks: 'partage', mails: 'outlook', mylinks: 'liens', meetings: 'outlook', absences: 'absences', myday: 'ma-journee', kanban: 'kanban', calendar: 'calendrier', gantt: 'gantt', links: 'liens', docs: 'documents', stats: 'statistiques', archives: 'archives', config: 'configuration' })[currentView] || 'accueil');
+const HELP_PAGE = () => ($('#modal-bg').classList.contains('open') ? 'fiche' : ({ approvals: 'droits', tasks: 'taches', mytasks: 'partage', mails: 'outlook', mylinks: 'liens', meetings: 'outlook', absences: 'absences', myday: 'ma-journee', kanban: 'kanban', calendar: 'calendrier', gantt: 'gantt', links: 'liens', docs: 'documents', stats: 'statistiques', archives: 'archives', config: 'configuration' })[currentView] || 'accueil');
 
 function renderAll() {
   U.applyAppearance(D.settings); buildNav(); applyLinksTitle();
@@ -577,6 +600,8 @@ function taskRow(t, opts) {
     t.recur && t.recur.enabled ? `<span class="ic" title="Récurrente : ${U.esc(U.recurLabel(t.recur))}">🔁</span>` : '',
     t.myDay === TODAY() ? '<span class="ic" title="Dans « Ma journée »">☀</span>' : '',
     SHM() && t.private ? '<span class="ic priv-ic" title="Tâche privée : visible seulement par vous">🔒</span>' : '',
+    SHM() && t.pendingApproval ? `<span class="ic appr-ic" title="Nouvelle tâche proposée par ${U.esc(t._cby || '?')}, en attente d'approbation">⏳ à approuver</span>` : '',
+    SHM() && !t.pendingApproval && pendingProps(t.id).length ? `<span class="ic appr-ic" title="Modification proposée par ${U.esc(pendingProps(t.id).map((p) => p.by).join(', '))} : ${U.esc(pendingProps(t.id).flatMap((p) => Object.keys(p.changes)).map(fieldLabel).join(', '))}">⏳ modif. proposée</span>` : '',
     t.mailId ? '<span class="ic link-ic" data-act="mail" title="Ouvrir le mail dans Outlook">📧</span>' : '',
     t.noteAssoc ? (() => { const n = noteTaskOf(t); return `<span class="ic note-ic ${n && n.done ? 'ok' : ''}" title="Note associée${n ? (n.done ? ' : rédigée ✔' : ' : en attente (' + U.leftLabel(U.leftOf(n)) + ')') : ''}">📝${n && n.done ? '✔' : ''}</span>`; })() : '',
     t.noteFor ? '<span class="ic" title="Note associée destinée à la hiérarchie">🏛📝</span>' : '',
@@ -671,7 +696,7 @@ function renderBulkBar() {
   $('#bulk-n').textContent = `${n} tâche${n > 1 ? 's' : ''} sélectionnée${n > 1 ? 's' : ''}`;
   $('#bulk-theme').innerHTML = '<option value="">Thème…</option>' + themeOptions('', true, '— Aucun thème —', true).replace('<option value="">— Aucun thème —', '<option value="__none">— Aucun thème —');
   $('#bulk-prio').innerHTML = '<option value="">Priorité…</option>' + PRIO.map((p) => `<option value="${p.v}">${p.l}</option>`).join('');
-  $('#bulk-who').hidden = !team().length && !hier().length;
+  $('#bulk-who').hidden = (!team().length && !hier().length) || !canAssign();
   $('#bulk [data-b="archive"]').hidden = SHM() && !isMgr() && selTasks().some((t) => !t.private);
   $('#bulk [data-b="delete"]').hidden = SHM() && !isMgr() && selTasks().some((t) => !canDelete(t, 'tasks'));
   $('#bulk-who').innerHTML = '<option value="">👥 Attribuer…</option>' + activeTeam().map((m) => `<option value="+${m.id}">＋ ${U.esc(m.name)}</option>`).join('') + U.groups(D.settings).map((g) => `<option value="+${g.id}">＋ 👥 ${U.esc(g.name)}</option>`).join('') + (SHM() ? '<option value="__priv">🔒 Rendre privée(s)</option><option value="__share">👥 Partager avec l\'équipe</option>' : '') + (hier().length ? '<option value="+__hier">＋ 🏛 Hiérarchie</option><option value="-__hier">− retirer la hiérarchie</option>' : '') + activeTeam().map((m) => `<option value="-${m.id}">− retirer ${U.esc(m.name)}</option>`).join('') + '<option value="__clear">— Retirer toutes les attributions —</option>';
@@ -726,6 +751,7 @@ function quickPreview() {
     if (r.themeName) chips.push('🏷 ' + U.esc(r.themeName) + (r.theme ? '' : ' <small>(nouveau thème)</small>'));
     r.tags.forEach((g) => chips.push('@' + U.esc(g)));
     if (r.priority) chips.push(`<span class="prio p${r.priority}">⚑</span> ${PRIO[r.priority].l}`);
+    if (!canAssign()) r.assignees = [];
     r.assignees.forEach((id) => chips.push('👤 ' + U.esc(memberName(id))));
     r.unknownPeople.forEach((n) => chips.push(`<span style="color:var(--late)">👤 ${U.esc(n)} ?</span>`));
     if (r.recur) chips.push('🔁 ' + U.esc(U.recurLabel(r.recur)));
@@ -740,7 +766,7 @@ quick.addEventListener('keydown', (e) => {
   if (e.key !== 'Enter') return;
   const r = quickPreview(); if (!r.title) return;
   if (r.unknownPeople.length) toast(`Personne inconnue : ${r.unknownPeople.join(', ')} — ajoutez-la dans Configuration → Équipe`, 'err');
-  const t = { id: U.uid(), title: r.title, description: '', theme: r.theme || TF.theme || '', priority: r.priority, tags: [...r.tags], assignees: r.assignees.length ? r.assignees : (TF.person && TF.person[0] !== '_' ? [TF.person] : (TF.person === '__me' || currentView === 'mytasks') && D.settings.me ? [D.settings.me] : []), ...(SHM() && ((D.settings.shared || {}).privateDefault || currentView === 'mails') ? { private: true } : {}), start: TODAY(), deadline: r.deadline || '', progress: 0, done: false, archived: false, createdAt: new Date().toISOString(), source: 'manuel' };
+  const t = { id: U.uid(), title: r.title, description: '', theme: r.theme || TF.theme || '', priority: r.priority, tags: [...r.tags], assignees: r.assignees.length ? r.assignees : (TF.person && TF.person[0] !== '_' && canAssign() ? [TF.person] : (TF.person === '__me' || currentView === 'mytasks') && D.settings.me && canAssign() ? [D.settings.me] : []), ...(SHM() && ((D.settings.shared || {}).privateDefault || currentView === 'mails') ? { private: true } : {}), start: TODAY(), deadline: r.deadline || '', progress: 0, done: false, archived: false, createdAt: new Date().toISOString(), source: 'manuel' };
   if (!r.theme && r.themeName) { const th = { id: 'th-' + U.uid(), name: r.themeName, color: PALETTE[D.settings.themes.length % PALETTE.length] }; D.settings.themes.push(th); t.theme = th.id; toast(`🏷 Nouveau thème « ${r.themeName} » créé`, 'ok'); }
   if (t.deadline && t.deadline.slice(0, 10) < t.start) t.start = t.deadline.slice(0, 10);
   if (r.recur) { t.recur = r.recur; t.recurIndex = 0; t.start = r.deadline.slice(0, 10); }
@@ -829,7 +855,8 @@ const clone = (o) => JSON.parse(JSON.stringify(o));
 function newTaskBase(preset) {
   const extra = {};
   if (SHM() && ((D.settings.shared || {}).privateDefault || currentView === 'mails')) extra.private = true;
-  if (currentView === 'mytasks' && D.settings.me && !(preset && preset.assignees)) extra.assignees = [D.settings.me];
+  if (currentView === 'mytasks' && D.settings.me && !(preset && preset.assignees) && canAssign()) extra.assignees = [D.settings.me];
+  if (preset && preset.assignees && !canAssign(preset)) preset = { ...preset, assignees: [] };
   preset = { ...extra, ...(preset || {}) };
   return { id: U.uid(), title: '', description: '', theme: TF.theme || (D.settings.themes[0] || {}).id || '', priority: 0, tags: [], steps: [], reminders: [], attachments: [], notes: [], start: TODAY(), deadline: U.iso(U.addDays(new Date(), 7)), progress: 0, done: false, archived: false, createdAt: new Date().toISOString(), source: 'manuel', ...(preset || {}) };
 }
@@ -893,6 +920,18 @@ function editTask(t, preset) {
     footer: `${isNew ? '' : `${canDelete(t, 'tasks') ? '<button class="btn danger" id="f-del">Supprimer</button>' : ''}${canArchive(t) ? '<button class="btn" id="f-arch">Archiver</button>' : ''}${SHM() && !t.private ? '<button class="btn" id="f-hist" title="Qui a modifié cette tâche et quand">🕘 Historique</button>' : ''}`}${x.mailId ? '<button class="btn" id="f-mail">📧 Ouvrir le mail</button>' : ''}<button class="btn" id="f-tpl" title="Réutiliser cette tâche comme modèle">🧩 Enregistrer comme modèle</button><div class="spacer"></div><button class="btn" data-close>Annuler</button><button class="btn primary" id="f-ok">${isNew ? 'Créer' : 'Enregistrer'}</button>`
   });
 
+  if (!canAssign(x)) {
+    $$('#f-who .whob', m).forEach((b) => { b.disabled = true; });
+    $('#f-who', m).insertAdjacentHTML('afterend', '<div class="status-line" style="margin:2px 0 6px">🔒 Seuls les responsables attribuent les tâches d\'équipe.</div>');
+  }
+  if (!isNew && SHM()) {
+    const props = pendingProps(t.id);
+    if (t.pendingApproval || props.length) $('.tf-left', m).insertAdjacentHTML('afterbegin', `<div class="appr-box">${t.pendingApproval ? `⏳ <b>Nouvelle tâche proposée par ${U.esc(t._cby || '?')}</b>, en attente d'approbation.` : ''}${props.map((p) => `<div>⏳ <b>${U.esc(p.by)}</b> propose (${fmtWhen(p.at)}) : ${propDiff(p)}</div>`).join('')}${isMgr() ? `<div class="btns" style="margin-top:6px"><button class="btn small primary" id="f-appr">✅ Approuver</button><button class="btn small" id="f-rej">❌ Refuser…</button></div>` : needsApproval() ? '<div class="status-line" style="margin:4px 0 0">Vos modifications seront ajoutées à la proposition.</div>' : ''}</div>`);
+    const fa2 = $('#f-appr', m), fr2 = $('#f-rej', m);
+    if (fa2) fa2.onclick = () => { closeModal(); decide(t.pendingApproval ? [...pendingProps(t.id), ...PROPS().filter((p) => p.type === 'ajout' && p.target === t.id && p.status === 'pending')] : pendingProps(t.id), 'approved'); };
+    if (fr2) fr2.onclick = async () => { const c = await promptBox('Motif du refus (facultatif, visible par l\'auteur)', '', ''); if (c === null) return; closeModal(); decide(pendingProps(t.id), 'rejected', c); };
+  }
+  if (needsApproval() && !isNew && !(t.pendingApproval && t._cu === SH().user)) $('#f-ok', m).textContent = '📨 Proposer la modification';
   $('#f-who', m).addEventListener('click', (e) => {
     const b = e.target.closest('.whob');
     if (b && b.dataset.hgroup !== undefined) { const on = !b.classList.contains('on'); b.classList.toggle('on', on); hierIds().forEach((id) => { const hb = $(`#f-who [data-mid="${id}"]`, m); if (hb) hb.classList.toggle('on', on); }); return; }
@@ -910,7 +949,7 @@ function editTask(t, preset) {
   setTimeout(absWarn, 0);
   const fh = $('#f-hist', m); if (fh) fh.onclick = () => showHistory({ id: t.id }, '🕘 Historique de « ' + t.title + ' »');
   const readMain = () => {
-    x.assignees = $$('#f-who .whob.on', m).map((b) => b.dataset.mid);
+    if (canAssign(x)) x.assignees = $$('#f-who .whob.on', m).map((b) => b.dataset.mid);
     const pv = $('#f-priv', m); if (pv) { if (pv.checked) x.private = true; else delete x.private; }
     const ps = $('#f-parent', m); if (ps) { if (ps.value) x.parentId = ps.value; else delete x.parentId; }
     let start = $('#f-start', m).value, d = $('#f-dl', m).value;
@@ -942,7 +981,7 @@ function editTask(t, preset) {
     $('#f-tabs', m).innerHTML = T.map(([k, l]) => `<button class="tab ${tab === k ? 'on' : ''}" data-tab="${k}">${l}</button>`).join('');
     const body = $('#f-tab', m);
     if (tab === 'subs') {
-      const whoSel = (sel, attr) => `<select ${attr}><option value="">— personne —</option>${activeTeam().map((mb) => `<option value="${mb.id}" ${sel === mb.id ? 'selected' : ''}>${U.esc(mb.name)}</option>`).join('')}${U.groups(D.settings).map((g) => `<option value="${g.id}" ${sel === g.id ? 'selected' : ''}>👥 ${U.esc(g.name)}</option>`).join('')}${hier().length ? `<option value="__hier" ${sel === '__hier' ? 'selected' : ''}>🏛 Hiérarchie (groupe)</option>${hier().map((h) => `<option value="${h.id}" ${sel === h.id ? 'selected' : ''}>🏛 ${U.esc(h.name)}</option>`).join('')}` : ''}</select>`;
+      const whoSel = (sel, attr) => `<select ${attr} ${canAssign(x) ? '' : 'disabled title="Seuls les responsables attribuent"'}><option value="">— personne —</option>${activeTeam().map((mb) => `<option value="${mb.id}" ${sel === mb.id ? 'selected' : ''}>${U.esc(mb.name)}</option>`).join('')}${U.groups(D.settings).map((g) => `<option value="${g.id}" ${sel === g.id ? 'selected' : ''}>👥 ${U.esc(g.name)}</option>`).join('')}${hier().length ? `<option value="__hier" ${sel === '__hier' ? 'selected' : ''}>🏛 Hiérarchie (groupe)</option>${hier().map((h) => `<option value="${h.id}" ${sel === h.id ? 'selected' : ''}>🏛 ${U.esc(h.name)}</option>`).join('')}` : ''}</select>`;
       body.innerHTML = `<div class="subs-ed">
         ${subs.length ? `<div class="sub-row head"><span></span><span>Sous-tâche</span><span>Responsable</span><span>Échéance</span><span>%</span><span></span></div>` : ''}
         ${subs.map((c, i) => `<div class="sub-row ${c.done ? 'done' : ''}" data-si="${i}">
@@ -2558,8 +2597,9 @@ function renderMyDay() {
   }
   if (!any) side += '<div class="empty" style="padding:16px">Aucune suggestion. 🎉</div>';
   side += `${any ? '<div class="btns" style="padding:6px 12px"><button class="btn small" id="md-addall">Tout ajouter</button></div>' : ''}</div>`;
-  const absNow = absentsOn(today);
-  if (absNow.length) side += `<div class="card"><div class="section-title">🌴 Absents aujourd'hui</div><div class="abs-today">${absNow.map(({ m: mb, ab }) => `<span title="${U.esc(absPeriod(ab))}">${U.avatar(mb, 20)} ${U.esc(mb.name)} <em>${U.esc(absType(ab.type).label)}</em></span>`).join('')}</div></div>`;
+  const absNow = absentsOn(today), ctrNow = absentsOn(today, true);
+  const absChip = ({ m: mb, ab }) => `<span title="${U.esc(absType(ab.type).label + ' ' + absPeriod(ab) + (ab.comment ? ' — ' + ab.comment : ''))}">${U.avatar(mb, 20)} ${U.esc(mb.name)} <em>${U.esc(absType(ab.type).ico + ' ' + absType(ab.type).label)}${fullDays(ab) || ab.from !== ab.to ? '' : ' ' + SLOTS()[ab.fromSlot].s.replace(':', 'h') + '–' + SLOTS()[ab.toSlot].e.replace(':', 'h')}</em></span>`;
+  if (absNow.length || ctrNow.length) side += `<div class="card">${absNow.length ? `<div class="section-title">🌴 Absents aujourd'hui</div><div class="abs-today">${absNow.map(absChip).join('')}</div>` : ''}${ctrNow.length ? `<div class="section-title">⛔ Contraintes du jour</div><div class="abs-today">${ctrNow.map(absChip).join('')}</div>` : ''}</div>`;
   const meets = (D.meetings || []).filter((m) => U.iso(new Date(m.start)) === today);
   if (meets.length) side += `<div class="card"><div class="section-title">📅 Réunions du jour</div>${meets.map((m) => `<div class="meet"><div class="time">${m.allDay ? 'Journée' : U.fmtTime(m.start)}</div><div class="s">${U.esc(m.subject || '')}${m.location ? `<div class="loc">📍 ${U.esc(m.location)}</div>` : ''}</div></div>`).join('')}</div>`;
   const sideEl = $('#myday-side'); sideEl.innerHTML = side;
@@ -2628,6 +2668,7 @@ $('#kanban').addEventListener('drop', (e) => {
   else if (KB.group === 'priorite') t.priority = +k;
   else if (KB.group === 'theme') t.theme = k;
   else if (KB.group === 'personne') {
+    if (!canAssign(t)) { toast('Seuls les responsables attribuent les tâches d\'équipe', 'err'); return renderKanban(); }
     const from = e.dataTransfer.getData('text/x-from');
     const a = new Set(t.assignees || []);
     if (from === '__hier') hierIds().forEach((h) => a.delete(h)); else if (from && from !== '__none') a.delete(from);
@@ -2837,6 +2878,85 @@ $('#btn-empty-archives').onclick = async () => {
   if (await confirmBox(`Supprimer définitivement les ${n} tâche(s) archivée(s) ? Cette action est irréversible.`, 'Tout supprimer', true)) { D.tasks = D.tasks.filter((t) => !t.archived); commit(); }
 };
 
+// ============================================================ Approbations (version partagée)
+/** Valeur lisible d'un champ de tâche (pour comparer avant / après). */
+function fmtVal(k, v) {
+  if (v === null || v === undefined || v === '') return '<i class="muted">vide</i>';
+  if (k === 'deadline' || k === 'start') return U.esc(U.fmtDate(v, { day: 'numeric', month: 'short', year: 'numeric' }) + (U.hasTime(v) ? ' ' + v.slice(11, 16) : ''));
+  if (k === 'progress') return v + ' %';
+  if (k === 'done') return v ? 'terminée' : 'à faire';
+  if (k === 'theme') return U.esc((U.themeOf(D.settings, v) || {}).name || '—');
+  if (k === 'priority') return U.esc(PRIO[+v] ? PRIO[+v].l : v);
+  if (k === 'assignees') return U.esc((v || []).map(memberName).join(', ') || '—');
+  if (k === 'parentId') return U.esc((D.tasks.find((t) => t.id === v) || {}).title || '—');
+  if (k === 'steps') return `${(v || []).filter((x) => x.done).length}/${(v || []).length} étape(s)`;
+  if (k === 'notes' || k === 'attachments' || k === 'tags') return `${(v || []).length} élément(s)`;
+  if (k === 'recur') return U.esc(v && v.enabled ? U.recurLabel(v) : 'aucune');
+  if (typeof v === 'object') return '…';
+  return U.esc(String(v).slice(0, 120));
+}
+function propDiff(p) {
+  if (p.type === 'ajout') return 'nouvelle tâche';
+  const ks = Object.keys(p.changes || {}).filter((k) => !FIELD_SKIP.includes(k));
+  return ks.map((k) => `<span class="pd"><b>${U.esc(fieldLabel(k))}</b> : ${fmtVal(k, p.before[k])} → ${fmtVal(k, p.changes[k])}</span>`).join(' ') || '<i class="muted">aucun changement</i>';
+}
+/** Décision d'un responsable : applique (ou non) les propositions, puis les marque. */
+function decide(list, status, comment) {
+  if (!isMgr()) return toast(NO_RIGHT, 'err');
+  const now = new Date().toISOString();
+  let n = 0;
+  for (const p of list) {
+    if (p.status !== 'pending') continue;
+    const t = D.tasks.find((x) => x.id === p.target);
+    if (status === 'approved' && t) {
+      if (p.type === 'ajout') delete t.pendingApproval;
+      else for (const [k, v] of Object.entries(p.changes || {})) { if (v === null) delete t[k]; else t[k] = JSON.parse(JSON.stringify(v)); }
+    }
+    if (status === 'rejected' && p.type === 'ajout' && t) { D.tasks = D.tasks.filter((x) => x.id !== t.id && x.parentId !== t.id); }
+    Object.assign(p, { status, decidedBy: SH().name || '', decidedAt: now });
+    if (comment) p.decisionComment = comment;
+    n++;
+  }
+  if (!n) return;
+  commit();
+  toast(`${status === 'approved' ? '✅' : '❌'} ${n} proposition(s) ${status === 'approved' ? 'approuvée(s)' : 'refusée(s)'}`, 'ok');
+}
+const APF = { show: 'pending' };
+function renderApprovals() {
+  const mgr = isMgr();
+  const all = PROPS().filter((p) => mgr || p.user === SH().user).sort((a, b) => (b.at || '').localeCompare(a.at || ''));
+  const list = APF.show === 'pending' ? all.filter((p) => p.status === 'pending') : all.filter((p) => p.status !== 'pending').slice(0, 150);
+  $('#view-approvals h1').textContent = mgr ? 'Approbations' : 'Mes propositions';
+  $$('#ap-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.s === APF.show));
+  $('#ap-all').hidden = !mgr || APF.show !== 'pending' || !list.length;
+  $('#ap-hint').innerHTML = mgr
+    ? 'Les membres de l\'équipe peuvent ajouter et modifier les tâches d\'équipe : leurs changements arrivent ici et ne sont appliqués qu\'après votre approbation. Réglages : Configuration → Équipe → ✅ Approbation.'
+    : 'Vos ajouts et modifications de tâches d\'équipe sont envoyés aux responsables ; ils sont appliqués dès qu\'un responsable les approuve.';
+  const St = { pending: '⏳ En attente', approved: '✅ Approuvée', rejected: '❌ Refusée', withdrawn: '↩ Retirée' };
+  $('#ap-list').innerHTML = list.map((p) => {
+    const t = D.tasks.find((x) => x.id === p.target);
+    const stale = p.status === 'pending' && p.type !== 'ajout' && t && Object.keys(p.before || {}).some((k) => JSON.stringify(t[k] ?? null) !== JSON.stringify(p.before[k]));
+    return `<div class="ap-row ${p.status}" data-pid="${p.id}">
+      <div class="ap-main"><div><b>${U.esc(p.by || p.user)}</b> ${p.type === 'ajout' ? 'propose une <b>nouvelle tâche</b>' : 'propose de modifier'} « <a href="#" data-open="${U.esc(p.target)}">${U.esc(t ? t.title : p.title)}</a> » <small class="muted">${fmtWhen(p.at)}</small></div>
+        <div class="ap-diff">${propDiff(p)}</div>
+        ${stale ? '<div class="warn-t">⚠ La tâche a changé depuis cette proposition : vérifiez avant d\'approuver.</div>' : ''}
+        ${!t && p.status === 'pending' ? '<div class="warn-t">Cette tâche n\'existe plus.</div>' : ''}
+        ${p.status !== 'pending' ? `<div class="muted" style="font-size:12px">${St[p.status]}${p.decidedBy ? ' par ' + U.esc(p.decidedBy) : ''}${p.decidedAt ? ' le ' + fmtWhen(p.decidedAt) : ''}${p.decisionComment ? ' — « ' + U.esc(p.decisionComment) + ' »' : ''}</div>` : ''}</div>
+      <div class="ap-acts">${p.status === 'pending' ? (mgr ? `<button class="btn small primary" data-ap="ok">✅ Approuver</button><button class="btn small" data-ap="no">❌ Refuser…</button>` : p.user === SH().user ? '<button class="btn small" data-ap="withdraw">↩ Retirer</button>' : '') : `<span class="chip">${St[p.status]}</span>`}</div></div>`;
+  }).join('') || `<div class="empty"><div class="big">${APF.show === 'pending' ? '✅' : '🗂'}</div>${APF.show === 'pending' ? (mgr ? 'Aucune proposition en attente.' : 'Aucune proposition en attente.') : 'Aucune décision récente.'}</div>`;
+}
+$('#ap-tabs').addEventListener('click', (e) => { const b = e.target.closest('[data-s]'); if (b) { APF.show = b.dataset.s; renderApprovals(); } });
+$('#ap-all').onclick = async () => { const l = pendingProps(); if (l.length && await confirmBox(`Approuver les ${l.length} proposition(s) en attente ?`, 'Tout approuver')) decide(l, 'approved'); };
+$('#ap-list').addEventListener('click', async (e) => {
+  const o = e.target.closest('[data-open]');
+  if (o) { e.preventDefault(); const t = D.tasks.find((x) => x.id === o.dataset.open); if (t) editTask(t); return; }
+  const b = e.target.closest('[data-ap]'); if (!b) return;
+  const p = PROPS().find((x) => x.id === b.closest('[data-pid]').dataset.pid); if (!p) return;
+  if (b.dataset.ap === 'ok') return decide([p], 'approved');
+  if (b.dataset.ap === 'no') { const c = await promptBox('Motif du refus (facultatif, visible par l\'auteur)', '', ''); if (c === null) return; return decide([p], 'rejected', c); }
+  if (b.dataset.ap === 'withdraw') { p.status = 'withdrawn'; commit(); toast('Proposition retirée', 'ok'); }
+});
+
 // ============================================================ Mes rendez-vous (Outlook)
 function renderMeetings() {
   const range = $('#mt-range').value;
@@ -2873,29 +2993,63 @@ $('#meetings-list').addEventListener('click', (e) => {
   editTask(null, { title: 'Préparer : ' + (m.subject || 'réunion'), deadline: day + (m.allDay ? '' : 'T' + U.fmtTime(m.start)), start: U.iso(U.addDays(U.parse(day), -2)) < TODAY() ? TODAY() : U.iso(U.addDays(U.parse(day), -2)), meetingId: m.id, private: SHM() ? true : undefined, description: m.location ? '📍 ' + m.location : '' });
 });
 
-// ============================================================ Absences de l'équipe
-const ABS_TYPES = [
-  { id: 'conges', label: 'Congés', color: '#22c55e', ico: '🌴' },
-  { id: 'rtt', label: 'RTT', color: '#06b6d4', ico: '🕒' },
-  { id: 'formation', label: 'Formation', color: '#a855f7', ico: '🎓' },
-  { id: 'mission', label: 'Déplacement', color: '#f59e0b', ico: '✈' },
-  { id: 'maladie', label: 'Maladie', color: '#ef4444', ico: '🩹' },
-  { id: 'teletravail', label: 'Télétravail', color: '#64748b', ico: '🏠', away: false },
-  { id: 'autre', label: 'Autre absence', color: '#94a3b8', ico: '•' }
+// ============================================================ Absences et contraintes de l'équipe
+const ABS_DEF_TYPES = [
+  { id: 'conges', label: 'Congés', color: '#22c55e', ico: '🌴', cat: 'absence' },
+  { id: 'rtt', label: 'RTT', color: '#06b6d4', ico: '🕒', cat: 'absence' },
+  { id: 'formation', label: 'Formation', color: '#a855f7', ico: '🎓', cat: 'absence' },
+  { id: 'mission', label: 'Déplacement', color: '#f59e0b', ico: '✈', cat: 'absence' },
+  { id: 'maladie', label: 'Maladie', color: '#ef4444', ico: '🩹', cat: 'absence' },
+  { id: 'autre', label: 'Autre absence', color: '#94a3b8', ico: '•', cat: 'absence' },
+  { id: 'teletravail', label: 'Télétravail', color: '#64748b', ico: '🏠', cat: 'contrainte' },
+  { id: 'reunion', label: 'Réunion fixe', color: '#3b82f6', ico: '👥', cat: 'contrainte' },
+  { id: 'astreinte', label: 'Astreinte', color: '#e11d48', ico: '📟', cat: 'contrainte' },
+  { id: 'rdv', label: 'Rendez-vous personnel', color: '#d946ef', ico: '📌', cat: 'contrainte' },
+  { id: 'indispo', label: 'Indisponible (autre)', color: '#78716c', ico: '⛔', cat: 'contrainte' }
 ];
+const ABS_TYPES_L = () => (Array.isArray(D.settings.absTypes) && D.settings.absTypes.length ? D.settings.absTypes : ABS_DEF_TYPES);
 const ABS = () => (D.absences = Array.isArray(D.absences) ? D.absences : []);
-const absType = (id) => ABS_TYPES.find((x) => x.id === id) || ABS_TYPES[ABS_TYPES.length - 1];
-/** Absences (hors télétravail) d'une personne qui chevauchent [from, to] (dates AAAA-MM-JJ). */
-const absencesOf = (memberId, from, to) => ABS().filter((a) => a.member === memberId && a.from <= to.slice(0, 10) && a.to >= from.slice(0, 10) && absType(a.type).away !== false);
-const absPeriod = (a) => (a.from === a.to
-  ? `le ${U.fmtDate(a.from, { weekday: 'short', day: 'numeric', month: 'short' })}${a.half === 'am' ? ' (matin)' : a.half === 'pm' ? ' (après-midi)' : ''}`
-  : `du ${U.fmtDate(a.from, { day: 'numeric', month: 'short' })} au ${U.fmtDate(a.to, { day: 'numeric', month: 'short' })}`);
-function absentsOn(day) {
+const absType = (id) => ABS_TYPES_L().find((x) => x.id === id) || { id, label: 'Absence', color: '#94a3b8', ico: '•', cat: 'absence' };
+const isAway = (a) => absType(a.type).cat !== 'contrainte';
+// ---- créneaux de la journée (par défaut 5 créneaux de 8 h 30 à 17 h)
+const ABSCFG = () => ({ start: '08:30', end: '17:00', slots: 5, ...(D.settings.absConfig || {}) });
+const toMin = (hm) => { const [h, m] = String(hm || '0:0').split(':').map(Number); return h * 60 + (m || 0); };
+const toHM = (n) => `${String(Math.floor(n / 60)).padStart(2, '0')}:${String(Math.round(n % 60)).padStart(2, '0')}`;
+function SLOTS() {
+  const c = ABSCFG(); const n = Math.max(1, Math.min(12, +c.slots || 5));
+  const a = toMin(c.start), b = Math.max(a + n, toMin(c.end));
+  return Array.from({ length: n }, (_, i) => ({ i, s: toHM(a + ((b - a) * i) / n), e: toHM(a + ((b - a) * (i + 1)) / n) }));
+}
+const slotLbl = (i) => { const s = SLOTS()[i]; return s ? `${s.s.replace(':', 'h')}–${s.e.replace(':', 'h')}` : ''; };
+/** Normalise une absence (anciennes versions : demi-journée, note). */
+function absNorm(a) {
+  const n = SLOTS().length;
+  if (a.fromSlot === undefined || a.toSlot === undefined) {
+    const mid = Math.floor(n / 2);
+    a.fromSlot = a.half === 'pm' ? mid : 0; a.toSlot = a.half === 'am' ? mid - 1 : n - 1;
+    delete a.half;
+  }
+  a.fromSlot = Math.max(0, Math.min(n - 1, +a.fromSlot)); a.toSlot = Math.max(0, Math.min(n - 1, +a.toSlot));
+  if (a.note && !a.comment) { a.comment = a.note; } delete a.note;
+  return a;
+}
+const fullDays = (a) => a.fromSlot === 0 && a.toSlot === SLOTS().length - 1;
+/** Absences (hors contraintes) d'une personne qui chevauchent [from, to] (dates AAAA-MM-JJ). */
+const absencesOf = (memberId, from, to) => ABS().filter((a) => a.member === memberId && a.from <= to.slice(0, 10) && a.to >= from.slice(0, 10) && isAway(a));
+function absPeriod(a) {
+  absNorm(a);
+  const d = (x, o) => U.fmtDate(x, o || { weekday: 'short', day: 'numeric', month: 'short' });
+  const S = SLOTS();
+  if (a.from === a.to) return `le ${d(a.from)}${fullDays(a) ? '' : ` de ${S[a.fromSlot].s.replace(':', 'h')} à ${S[a.toSlot].e.replace(':', 'h')}`}`;
+  return `du ${d(a.from, { day: 'numeric', month: 'short' })}${a.fromSlot ? ' ' + S[a.fromSlot].s.replace(':', 'h') : ''} au ${d(a.to, { day: 'numeric', month: 'short' })}${a.toSlot < S.length - 1 ? ' ' + S[a.toSlot].e.replace(':', 'h') : ''}`;
+}
+/** Qui est absent / a une contrainte ce jour-là ? */
+function absentsOn(day, contraintes) {
   return U.people(D.settings).filter((m) => m.active !== false && m.name)
-    .map((m) => ({ m, ab: ABS().find((a) => a.member === m.id && a.from <= day && a.to >= day && absType(a.type).away !== false) })).filter((x) => x.ab);
+    .flatMap((m) => ABS().filter((a) => a.member === m.id && a.from <= day && a.to >= day && (contraintes ? !isAway(a) : isAway(a))).map((ab) => ({ m, ab })));
 }
 const canEditAbs = (memberId) => !SHM() || isMgr() || (memberId && memberId === D.settings.me);
-const AB = { start: null, weeks: 8, filter: '' };
+const AB = { start: null, weeks: 8, filter: '', cat: '' };
 function absPeople() {
   let ppl = U.people(D.settings).filter((m) => m.active !== false && m.name);
   const f = AB.filter;
@@ -2903,49 +3057,52 @@ function absPeople() {
   else if (f === '__hier') ppl = ppl.filter((m) => m.hier);
   else if (f === '__team') ppl = ppl.filter((m) => !m.hier);
   else if (U.isGroupId(f)) { const ids = (U.groupOf(D.settings, f) || {}).members || []; ppl = ppl.filter((m) => ids.includes(m.id)); }
-  // moi en premier
   return ppl.sort((a, b) => (b.id === D.settings.me) - (a.id === D.settings.me));
 }
+const SLOT_W = () => Math.max(5, Math.round(40 / SLOTS().length));
 function renderAbsences() {
   if (!AB.start) AB.start = U.mondayOf(U.addDays(new Date(), -7));
   $('#ab-weeks').value = String(AB.weeks);
   $('#ab-filter').innerHTML = `<option value="">👥 Toute l'équipe</option>${D.settings.me ? `<option value="__me" ${AB.filter === '__me' ? 'selected' : ''}>👤 Moi</option>` : ''}<option value="__team" ${AB.filter === '__team' ? 'selected' : ''}>Équipe (sans la hiérarchie)</option>${hier().length ? `<option value="__hier" ${AB.filter === '__hier' ? 'selected' : ''}>🏛 Hiérarchie</option>` : ''}${U.groups(D.settings).map((g) => `<option value="${g.id}" ${AB.filter === g.id ? 'selected' : ''}>👥 ${U.esc(g.name)}</option>`).join('')}`;
-  $('#ab-legend').innerHTML = ABS_TYPES.map((t) => `<span><i style="--c:${t.color}"></i>${t.label}</span>`).join('');
+  $('#ab-cat').value = AB.cat;
+  $('#ab-legend').innerHTML = ABS_TYPES_L().filter((t) => !AB.cat || t.cat === AB.cat).map((t) => `<span><i style="--c:${t.color}"></i>${U.esc(t.label)}</span>`).join('') + '<span>✔ = pris en compte</span>';
+  const S = SLOTS(), ns = S.length, W = SLOT_W();
   const n = AB.weeks * 7;
   const days = Array.from({ length: n }, (_, i) => U.addDays(AB.start, i));
   const isoDays = days.map(U.iso);
   const ppl = absPeople();
   const today = TODAY();
   const cal = D.settings.calendar;
-  let h = `<div class="ab-grid" style="grid-template-columns:210px repeat(${n}, 30px)">`;
-  h += `<div class="ab-p corner ab-h" style="grid-row:1;grid-column:1">${U.esc(days[0].toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }))}</div>`;
+  const col = (dayIdx, slot) => 2 + dayIdx * ns + slot;
+  let h = `<div class="ab-grid" style="grid-template-columns:210px repeat(${n * ns}, ${W}px)">`;
+  h += `<div class="ab-p corner ab-h" style="grid-row:1;grid-column:1">${U.esc(days[0].toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }))}<br><small>${ns} créneaux · ${S[0].s.replace(':', 'h')}–${S[ns - 1].e.replace(':', 'h')}</small></div>`;
   days.forEach((d, i) => {
     const iso = isoDays[i];
     const first = d.getDate() === 1 || i === 0;
-    h += `<div class="ab-h ${iso === today ? 'today' : ''} ${d.getDay() === 1 ? 'm' : ''}" style="grid-row:1;grid-column:${i + 2}" title="${d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}">${first ? d.toLocaleDateString('fr-FR', { month: 'short' }) : 'LMMJVSD'[(d.getDay() + 6) % 7]}<b>${d.getDate()}</b></div>`;
+    h += `<div class="ab-h ${iso === today ? 'today' : ''} ${d.getDay() === 1 ? 'm' : ''}" style="grid-row:1;grid-column:${col(i, 0)} / span ${ns}" title="${d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}">${first ? d.toLocaleDateString('fr-FR', { month: 'short' }) : 'LMMJVSD'[(d.getDay() + 6) % 7]}<b>${d.getDate()}</b></div>`;
   });
   ppl.forEach((m, r) => {
     const row = r + 2;
-    const mine = m.id === D.settings.me;
-    h += `<div class="ab-p" style="grid-row:${row};grid-column:1">${U.avatar(m, 22)} <span>${U.esc(m.name)}${mine ? ' <small>(moi)</small>' : ''}${m.hier ? ` <small>${U.esc(m.level || '')}</small>` : ''}</span></div>`;
+    h += `<div class="ab-p" style="grid-row:${row};grid-column:1">${U.avatar(m, 22)} <span>${U.esc(m.name)}${m.id === D.settings.me ? ' <small>(moi)</small>' : ''}${m.hier ? ` <small>${U.esc(m.level || '')}</small>` : ''}</span></div>`;
     days.forEach((d, i) => {
       const nw = U.nonWorking(d, cal);
-      h += `<div class="ab-c ${nw && (nw.type === 'weekend' || nw.type === 'ferie') ? 'nw' : ''} ${d.getDay() === 1 ? 'wk' : ''} ${isoDays[i] === today ? 'today' : ''}" data-m="${m.id}" data-d="${isoDays[i]}" style="grid-row:${row};grid-column:${i + 2}" ${nw && nw.type === 'ferie' ? `title="${U.esc(nw.label)}"` : ''}></div>`;
+      const shade = nw && (nw.type === 'weekend' || nw.type === 'ferie');
+      for (let k = 0; k < ns; k++) h += `<div class="ab-c ${shade ? 'nw' : ''} ${k === 0 ? (d.getDay() === 1 ? 'wk' : 'dy') : ''} ${isoDays[i] === today ? 'today' : ''}" data-m="${m.id}" data-d="${isoDays[i]}" data-s="${k}" style="grid-row:${row};grid-column:${col(i, k)}" title="${d.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' })} · ${slotLbl(k)}${nw && nw.type === 'ferie' ? ' · ' + U.esc(nw.label) : ''}"></div>`;
     });
-    for (const a of ABS().filter((x) => x.member === m.id && x.to >= isoDays[0] && x.from <= isoDays[n - 1])) {
-      const c1 = Math.max(0, isoDays.indexOf(a.from < isoDays[0] ? isoDays[0] : a.from));
-      let c2 = isoDays.indexOf(a.to > isoDays[n - 1] ? isoDays[n - 1] : a.to); if (c2 < 0) c2 = n - 1;
+    for (const a of ABS().filter((x) => x.member === m.id && x.to >= isoDays[0] && x.from <= isoDays[n - 1] && (!AB.cat || absType(x.type).cat === AB.cat))) {
+      absNorm(a);
+      const c1 = a.from < isoDays[0] ? col(0, 0) : col(isoDays.indexOf(a.from), a.fromSlot);
+      const c2 = a.to > isoDays[n - 1] ? col(n - 1, ns - 1) : col(isoDays.indexOf(a.to), a.toSlot);
       const ty = absType(a.type);
-      const half = a.from === a.to && a.half ? ' half-' + a.half : '';
-      h += `<div class="ab-bar${half}${canEditAbs(a.member) ? '' : ' ro'}" data-abid="${a.id}" style="grid-row:${row};grid-column:${c1 + 2} / ${c2 + 3};--c:${ty.color}" title="${U.esc(m.name)} — ${U.esc(ty.label)} ${U.esc(absPeriod(a))}${a.note ? '\n' + U.esc(a.note) : ''}${SHM() && a._by ? '\nSaisi par ' + U.esc(a._by) : ''}">${ty.ico} ${U.esc(ty.label)}${a.note ? ' · ' + U.esc(a.note) : ''}</div>`;
+      h += `<div class="ab-bar ${ty.cat === 'contrainte' ? 'ctr' : ''} ${a.ack ? 'ack' : ''} ${canEditAbs(a.member) ? '' : 'ro'}" data-abid="${a.id}" style="grid-row:${row};grid-column:${c1} / ${c2 + 1};--c:${ty.color}" title="${U.esc(m.name)} — ${U.esc(ty.label)} ${U.esc(absPeriod(a))}${a.comment ? '\n💬 ' + U.esc(a.comment) : ''}${a.ack ? `\n✔ Pris en compte par ${U.esc(a.ack.by || '')}${a.ack.at ? ' le ' + fmtWhen(a.ack.at) : ''}` : '\n⏳ Pas encore pris en compte par un responsable'}">${a.ack ? '✔ ' : ''}${ty.ico} ${U.esc(ty.label)}${a.comment ? ' · ' + U.esc(a.comment) : ''}</div>`;
     }
   });
   if (!ppl.length) h += `<div style="grid-row:2;grid-column:1 / -1;padding:20px" class="empty">Aucune personne. Composez l'équipe dans Configuration → 👥 Équipe.</div>`;
   h += '</div>';
   $('#ab-grid').innerHTML = h;
-  // importer mes congés saisis dans « Jours non travaillés »
+  const toAck = ABS().filter((a) => !a.ack).length;
   const mineP = (cal.periods || []).filter((p) => p.from && p.to && !ABS().some((a) => a.member === D.settings.me && a.from === p.from && a.to === p.to));
-  $('#ab-hint').innerHTML = `Cliquez dans la ligne d'une personne (ou glissez sur plusieurs jours) pour saisir une absence ; cliquez sur une absence pour la modifier.${SHM() && !isMgr() ? ' Vous pouvez saisir vos propres absences ; un responsable peut saisir celles de toute l\'équipe.' : ''}${D.settings.me && mineP.length ? ` <a href="#" id="ab-import">Importer mes ${mineP.length} période(s) de congés de la Configuration</a>` : ''}`;
+  $('#ab-hint').innerHTML = `Cliquez dans la ligne d'une personne (ou glissez sur plusieurs créneaux / jours) pour saisir une absence ou une contrainte ; cliquez sur une barre pour la modifier.${SHM() && !isMgr() ? ' Vous saisissez vos propres absences et contraintes ; un responsable les coche « pris en compte ».' : ''}${isMgr() && toAck ? ` <b>${toAck} saisie(s) à prendre en compte</b> (barres en pointillés).` : ''}${D.settings.me && mineP.length ? ` <a href="#" id="ab-import">Importer mes ${mineP.length} période(s) de congés de la Configuration</a>` : ''}`;
 }
 function scrollAbsToToday() {
   const t = $('#ab-grid .ab-h.today'); const w = $('#ab-grid');
@@ -2953,9 +3110,10 @@ function scrollAbsToToday() {
 }
 $('#ab-prev').onclick = () => { AB.start = U.addDays(AB.start, -7 * Math.max(1, Math.floor(AB.weeks / 2))); renderAbsences(); };
 $('#ab-next').onclick = () => { AB.start = U.addDays(AB.start, 7 * Math.max(1, Math.floor(AB.weeks / 2))); renderAbsences(); };
-$('#ab-today').onclick = () => { AB.start = U.mondayOf(U.addDays(new Date(), -7)); renderAbsences(); };
+$('#ab-today').onclick = () => { AB.start = U.mondayOf(U.addDays(new Date(), -7)); renderAbsences(); scrollAbsToToday(); };
 $('#ab-weeks').onchange = (e) => { AB.weeks = +e.target.value; renderAbsences(); };
 $('#ab-filter').onchange = (e) => { AB.filter = e.target.value; renderAbsences(); };
+$('#ab-cat').onchange = (e) => { AB.cat = e.target.value; renderAbsences(); };
 $('#ab-new').onclick = () => editAbsence(null, { member: D.settings.me || (absPeople()[0] || {}).id || '', from: TODAY(), to: TODAY() });
 $('#ab-hint').addEventListener('click', (e) => {
   if (e.target.id !== 'ab-import') return;
@@ -2964,33 +3122,38 @@ $('#ab-hint').addEventListener('click', (e) => {
   let n = 0;
   for (const p of D.settings.calendar.periods || []) {
     if (!p.from || !p.to || ABS().some((a) => a.member === D.settings.me && a.from === p.from && a.to === p.to)) continue;
-    ABS().push(absNew({ member: D.settings.me, from: p.from, to: p.to, type: map[p.type] || 'conges', note: p.label || '' })); n++;
+    ABS().push(absNew({ member: D.settings.me, from: p.from, to: p.to, type: map[p.type] || 'conges', comment: p.label || '' })); n++;
   }
   commit(); toast(`🌴 ${n} période(s) ajoutée(s) au planning de l'équipe`, 'ok');
 });
 function absNew(o) {
   const m = U.memberOf(D.settings, o.member);
-  return { id: 'ab-' + U.uid(), member: o.member, from: o.from, to: o.to < o.from ? o.from : o.to, type: o.type || 'conges', half: o.half || '', note: o.note || '', label: `${m ? m.name : '?'} — ${absType(o.type).label}` };
+  const ns = SLOTS().length;
+  const ty = o.type || (ABS_TYPES_L()[0] || {}).id || 'conges';
+  return { id: 'ab-' + U.uid(), member: o.member, from: o.from, fromSlot: o.fromSlot ?? 0, to: o.to < o.from ? o.from : o.to, toSlot: o.toSlot ?? ns - 1, type: ty, comment: o.comment || '', label: `${m ? m.name : '?'} — ${absType(ty).label}` };
 }
-// sélection à la souris dans une ligne
+// sélection à la souris dans une ligne (au créneau près)
 let abSel = null;
+const cellKey = (c) => c.dataset.d + '#' + c.dataset.s;
 $('#ab-grid').addEventListener('mousedown', (e) => {
   const c = e.target.closest('.ab-c'); if (!c || e.button !== 0) return;
   if (!canEditAbs(c.dataset.m)) return toast('Vous pouvez saisir vos propres absences ; ' + NO_RIGHT.toLowerCase() + ' pour les autres', 'err');
-  abSel = { m: c.dataset.m, a: c.dataset.d, b: c.dataset.d };
+  abSel = { m: c.dataset.m, a: { d: c.dataset.d, s: +c.dataset.s }, b: { d: c.dataset.d, s: +c.dataset.s } };
   c.classList.add('sel'); e.preventDefault();
 });
+const ordSel = () => { const k = (x) => x.d + '#' + x.s; return k(abSel.a) <= k(abSel.b) ? [abSel.a, abSel.b] : [abSel.b, abSel.a]; };
 $('#ab-grid').addEventListener('mouseover', (e) => {
   if (!abSel) return;
   const c = e.target.closest('.ab-c'); if (!c || c.dataset.m !== abSel.m) return;
-  abSel.b = c.dataset.d;
-  const [x, y] = [abSel.a, abSel.b].sort();
-  $$('#ab-grid .ab-c').forEach((el) => el.classList.toggle('sel', el.dataset.m === abSel.m && el.dataset.d >= x && el.dataset.d <= y));
+  abSel.b = { d: c.dataset.d, s: +c.dataset.s };
+  const [x, y] = ordSel(); const kx = x.d + '#' + x.s, ky = y.d + '#' + y.s;
+  $$('#ab-grid .ab-c').forEach((el) => { const k = cellKey(el); el.classList.toggle('sel', el.dataset.m === abSel.m && k >= kx && k <= ky); });
 });
 addEventListener('mouseup', () => {
   if (!abSel) return;
-  const [x, y] = [abSel.a, abSel.b].sort(); const m = abSel.m; abSel = null;
-  editAbsence(null, { member: m, from: x, to: y });
+  const [x, y] = ordSel(); const m = abSel.m; const one = x.d === y.d && x.s === y.s; abSel = null;
+  // un simple clic = la journée entière ; un glisser = les créneaux sélectionnés
+  editAbsence(null, one ? { member: m, from: x.d, to: x.d } : { member: m, from: x.d, fromSlot: x.s, to: y.d, toSlot: y.s });
 });
 $('#ab-grid').addEventListener('click', (e) => {
   const b = e.target.closest('.ab-bar'); if (!b) return;
@@ -2998,46 +3161,104 @@ $('#ab-grid').addEventListener('click', (e) => {
 });
 function editAbsence(a0, preset) {
   const isNew = !a0;
-  const x = a0 ? { ...a0 } : absNew(preset || {});
+  const x = absNorm(a0 ? { ...a0 } : absNew(preset || {}));
   const ro = !canEditAbs(x.member);
   const ppl = U.people(D.settings).filter((m) => m.name && (m.active !== false || m.id === x.member));
+  const S = SLOTS();
+  const slotOpts = (sel, end) => S.map((sl) => `<option value="${sl.i}" ${sl.i === sel ? 'selected' : ''}>${end ? 'jusqu\'à ' + sl.e.replace(':', 'h') : 'à partir de ' + sl.s.replace(':', 'h')} (créneau ${sl.i + 1})</option>`).join('');
+  const typeOpts = (sel) => ['absence', 'contrainte'].map((cat) => `<optgroup label="${cat === 'absence' ? '🌴 Absences' : '⛔ Contraintes'}">${ABS_TYPES_L().filter((t) => t.cat === cat).map((t) => `<option value="${t.id}" ${t.id === sel ? 'selected' : ''}>${t.ico} ${U.esc(t.label)}</option>`).join('')}</optgroup>`).join('');
   openModal({
-    title: isNew ? 'Nouvelle absence' : ro ? 'Absence' : 'Modifier l\'absence',
+    title: isNew ? 'Nouvelle absence / contrainte' : ro ? 'Absence / contrainte' : 'Modifier l\'absence / la contrainte',
     body: `<label class="field"><span>Personne</span><select id="a-m" ${ro || (SHM() && !isMgr()) ? 'disabled' : ''}>${ppl.map((m) => `<option value="${m.id}" ${m.id === x.member ? 'selected' : ''}>${U.esc(m.name)}${m.id === D.settings.me ? ' (moi)' : ''}</option>`).join('')}</select></label>
-      <div class="grid2"><label class="field"><span>Du</span><input type="date" id="a-from" value="${x.from}" ${ro ? 'disabled' : ''}></label><label class="field"><span>Au (inclus)</span><input type="date" id="a-to" value="${x.to}" ${ro ? 'disabled' : ''}></label></div>
-      <div class="grid2"><label class="field"><span>Type</span><select id="a-type" ${ro ? 'disabled' : ''}>${ABS_TYPES.map((t) => `<option value="${t.id}" ${t.id === x.type ? 'selected' : ''}>${t.ico} ${t.label}</option>`).join('')}</select></label>
-        <label class="field"><span>Durée (un seul jour)</span><select id="a-half" ${ro ? 'disabled' : ''}><option value="">Journée entière</option><option value="am" ${x.half === 'am' ? 'selected' : ''}>Matin</option><option value="pm" ${x.half === 'pm' ? 'selected' : ''}>Après-midi</option></select></label></div>
-      <label class="field"><span>Commentaire (facultatif, visible par l'équipe)</span><input type="text" id="a-note" value="${U.esc(x.note || '')}" maxlength="80" placeholder="ex. joignable par mail" ${ro ? 'disabled' : ''}></label>
+      <label class="field"><span>Type</span><select id="a-type" ${ro ? 'disabled' : ''}>${typeOpts(x.type)}</select></label>
+      <div class="grid2"><label class="field"><span>Du</span><input type="date" id="a-from" value="${x.from}" ${ro ? 'disabled' : ''}></label><label class="field"><span>Début</span><select id="a-fs" ${ro ? 'disabled' : ''}>${slotOpts(x.fromSlot)}</select></label></div>
+      <div class="grid2"><label class="field"><span>Au (inclus)</span><input type="date" id="a-to" value="${x.to}" ${ro ? 'disabled' : ''}></label><label class="field"><span>Fin</span><select id="a-ts" ${ro ? 'disabled' : ''}>${slotOpts(x.toSlot, true)}</select></label></div>
+      <div class="btns" style="margin:-4px 0 8px">${ro ? '' : '<button class="btn small" data-qs="day">Journée entière</button><button class="btn small" data-qs="am">Matin</button><button class="btn small" data-qs="pm">Après-midi</button>'}<span class="status-line" style="margin:0 0 0 6px">Journée : ${S.map((sl) => sl.s.replace(':', 'h')).join(' · ')} · fin ${S[S.length - 1].e.replace(':', 'h')}</span></div>
+      <label class="field"><span>💬 Commentaire (visible par l'équipe)</span><textarea id="a-com" rows="2" maxlength="300" placeholder="ex. joignable par mail ; remplacé par Sophie" ${ro ? 'disabled' : ''}>${U.esc(x.comment || '')}</textarea></label>
+      <label class="chk ack-chk ${x.ack ? 'on' : ''}"><input type="checkbox" id="a-ack" ${x.ack ? 'checked' : ''} ${isMgr() ? '' : 'disabled'}> ✔ Pris en compte par un responsable${x.ack ? ` <small class="muted">(${U.esc(x.ack.by || '')}${x.ack.at ? ', ' + fmtWhen(x.ack.at) : ''})</small>` : isMgr() ? '' : ' <small class="muted">(coché par un responsable)</small>'}</label>
       <div class="status-line" id="a-info"></div>
       ${!isNew && whoMeta(a0) ? `<div class="meta-line">${whoMeta(a0)}</div>` : ''}`,
-    footer: `${!isNew && canDelete(a0, 'absences') && canEditAbs(x.member) ? '<button class="btn danger" id="a-del">Supprimer</button>' : ''}<div class="spacer"></div><button class="btn" data-close>${ro ? 'Fermer' : 'Annuler'}</button>${ro ? '' : `<button class="btn primary" id="a-ok">${isNew ? 'Ajouter' : 'Enregistrer'}</button>`}`,
+    footer: `${!isNew && canDelete(a0, 'absences') && canEditAbs(x.member) ? '<button class="btn danger" id="a-del">Supprimer</button>' : ''}<button class="btn" id="a-sheet" title="Générer la feuille d'absence (PDF)">📄 Feuille d'absence</button><div class="spacer"></div><button class="btn" data-close>${ro ? 'Fermer' : 'Annuler'}</button>${ro ? '' : `<button class="btn primary" id="a-ok">${isNew ? 'Ajouter' : 'Enregistrer'}</button>`}`,
     onMount: (m) => {
-      const info = () => {
-        const f = $('#a-from', m).value, t = $('#a-to', m).value || f;
-        $('#a-half', m).disabled = ro || f !== t;
-        if (!f) return;
-        const wd = U.workingDaysBetween(U.parse(f), U.parse(t), D.settings.calendar);
-        const other = ABS().filter((a) => a.id !== x.id && a.member === $('#a-m', m).value && a.from <= t && a.to >= f);
-        const mid = $('#a-m', m).value;
-        const tasks = D.tasks.filter((k) => !k.archived && !k.done && k.deadline && k.deadline.slice(0, 10) >= f && k.deadline.slice(0, 10) <= t && U.concerns(D.settings, k, mid));
-        $('#a-info', m).innerHTML = `${wd} jour(s) ouvré(s)${other.length ? ` · ⚠ chevauche ${other.map((a) => absType(a.type).label.toLowerCase() + ' ' + absPeriod(a)).join(', ')}` : ''}${tasks.length ? `<br>⚠ ${tasks.length} tâche(s) de cette personne arrivent à échéance pendant cette période : ${tasks.slice(0, 4).map((k) => '« ' + U.esc(k.title) + ' »').join(', ')}${tasks.length > 4 ? '…' : ''}` : ''}`;
+      const read = () => {
+        let f = $('#a-from', m).value, t = $('#a-to', m).value || f, fs = +$('#a-fs', m).value, ts = +$('#a-ts', m).value;
+        if (t < f) [f, t] = [t, f];
+        if (f === t && ts < fs) [fs, ts] = [ts, fs];
+        return { ...x, member: $('#a-m', m).value, type: $('#a-type', m).value, from: f, to: t, fromSlot: fs, toSlot: ts, comment: $('#a-com', m).value.trim() };
       };
-      ['#a-from', '#a-to', '#a-m'].forEach((s) => $(s, m).addEventListener('change', info)); info();
+      const info = () => {
+        const y = read(); if (!y.from) return;
+        const wd = U.workingDaysBetween(U.parse(y.from), U.parse(y.to), D.settings.calendar);
+        const slotsN = y.from === y.to ? y.toSlot - y.fromSlot + 1 : null;
+        const other = ABS().filter((a) => a.id !== x.id && a.member === y.member && a.from <= y.to && a.to >= y.from);
+        const tasks = isAway(y) ? D.tasks.filter((k) => !k.archived && !k.done && k.deadline && k.deadline.slice(0, 10) >= y.from && k.deadline.slice(0, 10) <= y.to && U.concerns(D.settings, k, y.member)) : [];
+        $('#a-info', m).innerHTML = `${slotsN ? `${slotsN} créneau(x) sur ${S.length}` : `${wd} jour(s) ouvré(s)`} · ${absType(y.type).cat === 'contrainte' ? 'contrainte (la personne reste disponible en dehors)' : 'absence'}${other.length ? `<br>⚠ chevauche : ${other.map((a) => U.esc(absType(a.type).label.toLowerCase()) + ' ' + absPeriod(a)).join(', ')}` : ''}${tasks.length ? `<br>⚠ ${tasks.length} tâche(s) de cette personne arrivent à échéance pendant cette période : ${tasks.slice(0, 4).map((k) => '« ' + U.esc(k.title) + ' »').join(', ')}${tasks.length > 4 ? '…' : ''}` : ''}`;
+      };
+      ['#a-from', '#a-to', '#a-m', '#a-fs', '#a-ts', '#a-type'].forEach((s) => $(s, m).addEventListener('change', info)); info();
+      m.addEventListener('click', (e) => {
+        const q = e.target.closest('[data-qs]'); if (!q) return;
+        const mid = Math.floor(S.length / 2);
+        const [a, b] = q.dataset.qs === 'am' ? [0, mid - 1] : q.dataset.qs === 'pm' ? [mid, S.length - 1] : [0, S.length - 1];
+        $('#a-fs', m).value = a; $('#a-ts', m).value = b; info();
+      });
       const ok = $('#a-ok', m);
       if (ok) ok.onclick = () => {
-        let f = $('#a-from', m).value, t = $('#a-to', m).value || f;
-        if (!f) return toast('Indiquez la date de début', 'err');
-        if (t < f) [f, t] = [t, f];
-        const y = { ...x, member: $('#a-m', m).value, from: f, to: t, type: $('#a-type', m).value, half: f === t ? $('#a-half', m).value : '', note: $('#a-note', m).value.trim() };
+        const y = read();
+        if (!y.from) return toast('Indiquez la date de début', 'err');
         const mm = U.memberOf(D.settings, y.member); y.label = `${mm ? mm.name : '?'} — ${absType(y.type).label}`;
         if (!canEditAbs(y.member)) return toast(NO_RIGHT, 'err');
-        if (isNew) ABS().push(y); else { const live = ABS().find((z) => z.id === y.id); if (!live) { closeModal(); return toast('Cette absence a été supprimée entre-temps', 'err'); } Object.assign(live, y); }
+        const ackBox = $('#a-ack', m);
+        if (isMgr()) { if (ackBox.checked && !x.ack) y.ack = { by: SH().name || (U.memberOf(D.settings, D.settings.me) || {}).name || '', at: new Date().toISOString() }; if (!ackBox.checked) delete y.ack; }
+        else if (y.ack && ['type', 'from', 'to', 'fromSlot', 'toSlot', 'member'].some((k) => y[k] !== x[k])) { delete y.ack; toast('Saisie modifiée : elle devra de nouveau être prise en compte par un responsable'); }
+        if (isNew) ABS().push(y); else { const live = ABS().find((z) => z.id === y.id); if (!live) { closeModal(); return toast('Cette saisie a été supprimée entre-temps', 'err'); } Object.keys(live).forEach((k) => { if (k[0] !== '_') delete live[k]; }); Object.assign(live, y); }
         closeModal(); commit();
       };
       const del = $('#a-del', m);
-      if (del) del.onclick = async () => { if (!(await confirmBox('Supprimer cette absence ?', 'Supprimer', true))) return; D.absences = ABS().filter((z) => z.id !== x.id); closeModal(); commit(); };
+      if (del) del.onclick = async () => { if (!(await confirmBox('Supprimer cette saisie ?', 'Supprimer', true))) return; D.absences = ABS().filter((z) => z.id !== x.id); closeModal(); commit(); };
+      $('#a-sheet', m).onclick = () => absenceSheet(read());
     }
   });
+}
+
+// ---- feuille d'absence (modèle provisoire, en attente du modèle de l'établissement)
+function absenceSheetHTML(a) {
+  absNorm(a);
+  const m = U.memberOf(D.settings, a.member) || { name: '?' };
+  const ty = absType(a.type);
+  const S = SLOTS();
+  const mgrs = U.people(D.settings).filter((p) => p.manager).map((p) => p.name);
+  const fd = (d) => U.fmtDate(d, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const wd = U.workingDaysBetween(U.parse(a.from), U.parse(a.to), D.settings.calendar);
+  const e = U.esc;
+  return `<!DOCTYPE html><html lang="fr"><head><meta charset="utf-8"><title>Feuille d'absence</title><style>
+  @page{size:A4;margin:16mm 16mm 14mm}*{box-sizing:border-box}html,body{width:auto}
+  body{font-family:'Segoe UI',Arial,sans-serif;color:#111;font-size:11pt;margin:0}
+  h1{font-size:18pt;margin:0 0 2mm}.sub{color:#555;font-size:9.5pt;margin-bottom:8mm}
+  .prov{border:1px dashed #d97706;color:#92400e;background:#fffbeb;padding:2.5mm 4mm;font-size:9pt;margin-bottom:7mm;border-radius:2mm}
+  table{width:100%;border-collapse:collapse;margin-bottom:7mm}th,td{border:1px solid #999;padding:2.5mm 3mm;text-align:left;vertical-align:top}th{background:#f1f5f9;width:38%;font-weight:600}
+  .box{display:inline-block;width:3.5mm;height:3.5mm;border:1px solid #333;margin-right:2mm;vertical-align:-0.5mm}.box.x{background:#111}
+  .sig{display:grid;grid-template-columns:1fr 1fr;gap:8mm}.sig div{border:1px solid #999;height:32mm;padding:2.5mm 3mm;font-size:9.5pt;color:#444}
+  .foot{margin-top:8mm;font-size:8pt;color:#777}</style></head><body>
+  <h1>Demande / déclaration d'absence</h1>
+  <div class="sub">${e(SH().folder ? 'Équipe — Mes Tâches' : 'Mes Tâches')} · établie le ${fd(new Date())}</div>
+  <div class="prov">Modèle provisoire : le modèle officiel de la feuille d'absence sera intégré ultérieurement.</div>
+  <table>
+    <tr><th>Nom et prénom</th><td>${e(m.name)}</td></tr>
+    <tr><th>Fonction</th><td>${e(m.role || m.level || '')}</td></tr>
+    <tr><th>Nature</th><td>${ABS_TYPES_L().filter((t) => t.cat === ty.cat).map((t) => `<span style="white-space:nowrap;margin-right:5mm"><span class="box ${t.id === a.type ? 'x' : ''}"></span>${e(t.label)}</span>`).join(' ')}</td></tr>
+    <tr><th>Du</th><td>${fd(a.from)} — à partir de ${S[a.fromSlot].s.replace(':', 'h')}</td></tr>
+    <tr><th>Au (inclus)</th><td>${fd(a.to)} — jusqu'à ${S[a.toSlot].e.replace(':', 'h')}</td></tr>
+    <tr><th>Durée</th><td>${a.from === a.to ? `${a.toSlot - a.fromSlot + 1} créneau(x) sur ${S.length}` : `${wd} jour(s) ouvré(s)`}</td></tr>
+    <tr><th>Commentaire</th><td>${e(a.comment || '') || '&nbsp;'}</td></tr>
+    <tr><th>Pris en compte</th><td>${a.ack ? `Oui — par ${e(a.ack.by || '')}${a.ack.at ? ' le ' + fd(a.ack.at) : ''}` : '<span class="box"></span>Oui &nbsp; <span class="box"></span>Non'}</td></tr>
+  </table>
+  <div class="sig"><div>Signature de l'agent<br><br>Date :</div><div>Visa du responsable${mgrs.length ? ' (' + e(mgrs.join(', ')) + ')' : ''}<br><br>Date :</div></div>
+  <div class="foot">Document généré par Mes Tâches.</div></body></html>`;
+}
+async function absenceSheet(a) {
+  const m = U.memberOf(D.settings, a.member) || { name: 'absence' };
+  const r = await api.savePDF({ html: absenceSheetHTML(a), name: `Feuille_absence_${m.name}_${a.from}`, title: 'Enregistrer la feuille d\'absence' });
+  if (r.ok) toast('📄 Feuille d\'absence enregistrée', 'ok'); else if (!r.canceled) toast('Échec de la création du PDF', 'err');
 }
 
 // ============================================================ Configuration
@@ -3064,6 +3285,8 @@ function nextNonWorking() {
 function renderConfig() {
   const s = D.settings;
   ds();
+  s.approval = APPR();
+  s.absConfig = ABSCFG();
   s.team = s.team || [];
   s.subtasks = { autoProgress: true, autoComplete: true, ...(s.subtasks || {}) };
   const HDEF = ['#0ea5e9', '#8b5cf6', '#d946ef', '#f43f5e'];
@@ -3251,6 +3474,27 @@ function renderConfig() {
     <div class="frow"><label>Priorité de la note</label><select data-k="noteAssoc.priority" data-num>${PRIO.map((p) => `<option value="${p.v}" ${+s.noteAssoc.priority === p.v ? 'selected' : ''}>${p.l}</option>`).join('')}</select></div>
   </div>
 
+  <div class="card cfg-wide ${isMgr() ? '' : 'ro'}" id="cf-abs">
+    <h2>🌴 Absences et contraintes</h2><p class="hint">Réglages du planning des absences (menu 🌴 Absences). Chaque membre saisit ses absences et contraintes, avec un commentaire ; un responsable les coche « ✔ pris en compte ». Une <b>absence</b> rend la personne indisponible (alerte sur ses tâches) ; une <b>contrainte</b> la rend partiellement disponible (télétravail, réunion fixe, astreinte…).</p>
+    ${SHM() && !isMgr() ? '<div class="ro-banner">🔒 Seuls les responsables modifient ces réglages communs.</div>' : ''}
+    <h3 class="sub">Créneaux de la journée</h3>
+    <div class="frow"><label>Début de journée</label><input type="time" data-k="absConfig.start" value="${U.esc(ABSCFG().start)}"> <label style="width:auto;margin-left:14px">Fin de journée</label><input type="time" data-k="absConfig.end" value="${U.esc(ABSCFG().end)}"> <label style="width:auto;margin-left:14px">Nombre de créneaux</label><input type="number" min="1" max="12" data-k="absConfig.slots" value="${ABSCFG().slots}" style="width:70px"></div>
+    <div class="slot-tbl">${SLOTS().map((sl) => `<span>${sl.i + 1}. ${sl.s.replace(':', 'h')} – ${sl.e.replace(':', 'h')}</span>`).join('')}</div>
+    <h3 class="sub">Liste des absences et des contraintes</h3>
+    <div class="abs-types">${ABS_TYPES_L().map((t, i) => `<div class="at-row" data-ati="${i}"><input type="text" data-atf="ico" value="${U.esc(t.ico || '')}" maxlength="2" title="Icône (emoji)" style="text-align:center"><input type="text" data-atf="label" value="${U.esc(t.label)}"><select data-atf="cat"><option value="absence" ${t.cat !== 'contrainte' ? 'selected' : ''}>🌴 Absence</option><option value="contrainte" ${t.cat === 'contrainte' ? 'selected' : ''}>⛔ Contrainte</option></select><input type="color" data-atf="color" value="${t.color}" class="color-in"><button class="icon-btn" data-atrm title="Supprimer">🗑</button></div>`).join('')}</div>
+    <div class="btns"><button class="btn small" id="cf-atadd-a">＋ Absence</button><button class="btn small" id="cf-atadd-c">＋ Contrainte</button><button class="btn small" id="cf-atreset">Liste par défaut</button></div>
+    <h3 class="sub">📄 Feuille d'absence</h3>
+    <p class="hint" style="margin-bottom:6px">Le bouton « 📄 Feuille d'absence » d'une saisie génère un PDF. <b>Modèle provisoire</b> : le modèle officiel sera intégré quand il sera disponible.</p>
+    <div class="btns" style="margin-top:0"><button class="btn small" id="cf-sheetprev">Aperçu du modèle provisoire</button></div>
+  </div>
+
+  ${SHM() ? `<div class="card cfg-wide ${isMgr() ? '' : 'ro'}" id="cf-appr">
+    <h2>✅ Approbation des modifications (équipe)</h2><p class="hint">Tout le monde peut ajouter et modifier les tâches d'équipe ; seuls les responsables les <b>attribuent</b>. Quand l'approbation est active, les changements d'un membre sont envoyés aux responsables (menu ✅ Approbations) et ne sont appliqués qu'une fois approuvés.</p>
+    <div class="frow">${cb('approval.enabled', 'Soumettre les modifications des membres à l\'approbation d\'un responsable')}</div>
+    <div class="frow">${cb('approval.newTasks', 'Les nouvelles tâches créées par un membre doivent aussi être approuvées')}</div>
+    <div class="frow" style="flex-wrap:wrap;gap:6px 18px"><span style="color:var(--muted)">Sans approbation (appliqué directement) :</span>${[['progress', 'Avancement et étapes'], ['done', 'Marquer terminée'], ['notes', 'Notes et pièces jointes']].map(([k, l]) => `<label class="chk"><input type="checkbox" data-apex="${k}" ${APPR().exempt.includes(k) ? 'checked' : ''}> ${l}</label>`).join('')}</div>
+  </div>` : ''}
+
   <div class="card cfg-wide ${isMgr() ? '' : 'ro'}" id="cf-groups">
     <h2>👥 Groupes de personnes</h2><p class="hint">Un groupe (ex. « Radioprotection », « Équipe de nuit ») s'attribue à une tâche comme une personne : la tâche apparaît alors dans « Mes tâches » de chacun de ses membres.</p>
     <div id="cf-grplist">${U.groups(s).length || (s.groups || []).length ? (s.groups || []).map((g, i) => `<div class="grp-row" data-gi="${i}" style="--c:${g.color || '#64748b'}"><input type="color" data-gf="color" value="${g.color || '#64748b'}"><input type="text" data-gf="name" value="${U.esc(g.name || '')}" placeholder="Nom du groupe"><div class="grp-mem">${U.people(s).filter((m) => m.active !== false && m.name).map((m) => `<button type="button" class="${(g.members || []).includes(m.id) ? 'on' : ''}" data-gm="${m.id}">${U.esc(m.name)}</button>`).join('') || '<span class="status-line" style="margin:0">Composez d\'abord l\'équipe.</span>'}</div><button class="icon-btn" data-grm title="Supprimer le groupe">🗑</button></div>`).join('') : '<div class="status-line">Aucun groupe.</div>'}</div>
@@ -3297,6 +3541,13 @@ function renderConfig() {
 $('#cfg').addEventListener('change', (e) => {
   const el = e.target;
   if (el.id === 'cf-shme') { D.settings.me = el.value; save(); return renderAll(); }
+  const atr = el.closest('[data-ati]');
+  if (atr && el.dataset.atf) {
+    D.settings.absTypes = ABS_TYPES_L().map((t) => ({ ...t }));
+    const t = D.settings.absTypes[+atr.dataset.ati]; t[el.dataset.atf] = el.value.trim() || t[el.dataset.atf];
+    save(); return renderConfig();
+  }
+  if (el.dataset.apex) { const a = APPR(); a.exempt = el.checked ? [...new Set([...a.exempt, el.dataset.apex])] : a.exempt.filter((x) => x !== el.dataset.apex); D.settings.approval = a; save(); return; }
   const gr = el.closest('[data-gi]');
   if (gr && el.dataset.gf) {
     const g = D.settings.groups[+gr.dataset.gi]; g[el.dataset.gf] = el.value.trim() || g[el.dataset.gf];
@@ -3318,7 +3569,17 @@ $('#cfg').addEventListener('click', async (e) => {
     D.tasks.forEach((t) => { if (t.assignees) t.assignees = t.assignees.filter((id) => id !== g.id); });
     D.settings.groups.splice(+gr.dataset.gi, 1); commit(); return renderConfig();
   }
+  const atr = b.closest('[data-ati]');
+  if (atr && b.dataset.atrm !== undefined) {
+    const t = ABS_TYPES_L()[+atr.dataset.ati];
+    const n = ABS().filter((a) => a.type === t.id).length;
+    if (!(await confirmBox(`Supprimer « ${U.esc(t.label)} » de la liste ?${n ? `<br><small>${n} saisie(s) utilisent ce type : elles resteront affichées comme « Absence ».</small>` : ''}`, 'Supprimer', true))) return;
+    D.settings.absTypes = ABS_TYPES_L().filter((_, i) => i !== +atr.dataset.ati); save(); return renderConfig();
+  }
   switch (b.id) {
+    case 'cf-atadd-a': case 'cf-atadd-c': D.settings.absTypes = [...ABS_TYPES_L(), { id: 'at-' + U.uid(), label: b.id === 'cf-atadd-a' ? 'Nouvelle absence' : 'Nouvelle contrainte', color: TEAM_COLORS[ABS_TYPES_L().length % TEAM_COLORS.length], ico: b.id === 'cf-atadd-a' ? '•' : '⛔', cat: b.id === 'cf-atadd-a' ? 'absence' : 'contrainte' }]; save(); renderConfig(); return;
+    case 'cf-atreset': if (await confirmBox('Rétablir la liste par défaut des absences et contraintes ?', 'Rétablir')) { D.settings.absTypes = ABS_DEF_TYPES.map((t) => ({ ...t })); save(); renderConfig(); } return;
+    case 'cf-sheetprev': return absenceSheet(absNew({ member: D.settings.me || (U.people(D.settings)[0] || {}).id || '', from: TODAY(), to: U.iso(U.addDays(new Date(), 2)), comment: 'Exemple' }));
     case 'cf-addgroup': {
       D.settings.groups = D.settings.groups || [];
       D.settings.groups.push({ id: 'g-' + U.uid(), name: 'Nouveau groupe', color: TEAM_COLORS[D.settings.groups.length % TEAM_COLORS.length], members: [] });
@@ -3444,8 +3705,8 @@ $('#cfg').addEventListener('click', async (e) => {
 });
 let CT_RES = [];
 // ---- Configuration : onglets
-const CFG_TABS = [['tout', 'Tout'], ['partage', '🤝 Partage'], ['general', '⚙ Général'], ['rappels', '🔔 Rappels & calendrier'], ['outlook', '📅 Outlook & Excel'], ['equipe', '👥 Équipe'], ['carnet', '📇 Carnet d\'adresses'], ['donnees', '🏷 Thèmes & données']];
-const CFG_TAB_OF = [[/Version partagée/, 'partage'], [/Général|Ajout rapide|Modèles/, 'general'], [/Échéances|non travaillés/, 'rappels'], [/Excel|Outlook/, 'outlook'], [/Équipe|Hiérarchie|Groupes/, 'equipe'], [/Carnet|Envoi de documents/, 'carnet'], [/Thèmes|Données/, 'donnees']];
+const CFG_TABS = [['tout', 'Tout'], ['partage', '🤝 Partage'], ['general', '⚙ Général'], ['rappels', '🔔 Rappels & calendrier'], ['outlook', '📅 Outlook & Excel'], ['equipe', '👥 Équipe'], ['absences', '🌴 Absences'], ['carnet', '📇 Carnet d\'adresses'], ['donnees', '🏷 Thèmes & données']];
+const CFG_TAB_OF = [[/Version partagée/, 'partage'], [/Absences et contraintes/, 'absences'], [/Général|Ajout rapide|Modèles/, 'general'], [/Échéances|non travaillés/, 'rappels'], [/Excel|Outlook/, 'outlook'], [/Équipe|Hiérarchie|Groupes|Approbation/, 'equipe'], [/Carnet|Envoi de documents/, 'carnet'], [/Thèmes|Données/, 'donnees']];
 let CFG_TAB = 'tout';
 function applyCfgTab() {
   let bar = $('#cfg-tabs');
@@ -3470,6 +3731,7 @@ $('#cfg').addEventListener('change', (e) => {
     setP(D.settings, el.dataset.k, v);
     if (el.dataset.k === 'general.ganttWeeks') { G.weeks = v; G.from = null; }
     save();
+    if (/^(absConfig|approval)\./.test(el.dataset.k)) { renderConfig(); renderAll(); return; }
     if (['outlook.enabled', 'outlook.method', 'general.appearance', 'outlook.push.enabled', 'calendar.holidays', 'calendar.alsace', 'quickAdd.enabled'].includes(el.dataset.k)) { save(true); renderAll(); }
     U.applyAppearance(D.settings);
     return;
@@ -3797,6 +4059,7 @@ async function importExcel() {
     if (n) { save(true, true); setTimeout(() => toast(`🔗 ${n} lien(s) vers des raccourcis remplacé(s) par leur cible réelle`, 'ok'), 800); }
   }
   lastSnap = snapNow();
+  setTimeout(notifyDecisions, 1500);
   $('#foot').innerHTML = `v${INFO.version}${INFO.portable ? ' · portable' : ''}<br>Ctrl+N : nouvelle tâche · Ctrl+Z : annuler`;
   renderAll();
   api.onData(receiveData);

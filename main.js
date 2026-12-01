@@ -57,6 +57,7 @@ function defaultData() {
     docs: [],
     contacts: [],
     absences: [],
+    proposals: [],
     personal: { tasks: {} },
     meetings: [],
     reminderLog: {},
@@ -78,6 +79,21 @@ function defaultData() {
       team: [],
       groups: [],
       shared: { enabled: false, folder: '', privateDefault: false },
+      approval: { enabled: true, newTasks: true, exempt: [] },
+      absConfig: { start: '08:30', end: '17:00', slots: 5 },
+      absTypes: [
+        { id: 'conges', label: 'Congés', color: '#22c55e', ico: '🌴', cat: 'absence' },
+        { id: 'rtt', label: 'RTT', color: '#06b6d4', ico: '🕒', cat: 'absence' },
+        { id: 'formation', label: 'Formation', color: '#a855f7', ico: '🎓', cat: 'absence' },
+        { id: 'mission', label: 'Déplacement', color: '#f59e0b', ico: '✈', cat: 'absence' },
+        { id: 'maladie', label: 'Maladie', color: '#ef4444', ico: '🩹', cat: 'absence' },
+        { id: 'autre', label: 'Autre absence', color: '#94a3b8', ico: '•', cat: 'absence' },
+        { id: 'teletravail', label: 'Télétravail', color: '#64748b', ico: '🏠', cat: 'contrainte' },
+        { id: 'reunion', label: 'Réunion fixe', color: '#3b82f6', ico: '👥', cat: 'contrainte' },
+        { id: 'astreinte', label: 'Astreinte', color: '#e11d48', ico: '📟', cat: 'contrainte' },
+        { id: 'rdv', label: 'Rendez-vous personnel', color: '#d946ef', ico: '📌', cat: 'contrainte' },
+        { id: 'indispo', label: 'Indisponible (autre)', color: '#78716c', ico: '⛔', cat: 'contrainte' }
+      ],
       hierarchy: [
         { id: 'h-1', level: 'N+1', name: '', role: '', email: '', color: '#0ea5e9', inNote: true },
         { id: 'h-2', level: 'N+2', name: '', role: '', email: '', color: '#8b5cf6', inNote: true },
@@ -122,6 +138,7 @@ function loadData() {
       db.docs = Array.isArray(db.docs) ? db.docs : [];
       db.contacts = Array.isArray(db.contacts) ? db.contacts : [];
       db.absences = Array.isArray(db.absences) ? db.absences : [];
+      db.proposals = Array.isArray(db.proposals) ? db.proposals : [];
       db.personal = db.personal && typeof db.personal === 'object' ? db.personal : { tasks: {} };
       db.personal.tasks = db.personal.tasks || {};
       return;
@@ -174,7 +191,8 @@ function identity() {
   let me = ppl.find((m) => m.id === s.me);
   if (!me) me = ppl.find((m) => m.winUser && String(m.winUser).toLowerCase() === WIN_USER.toLowerCase());
   const managers = ppl.filter((m) => m.manager);
-  return { user: WIN_USER, meId: me ? me.id : '', name: me ? me.name : WIN_USER, isManager: !SH_ON() || !managers.length || !!(me && me.manager), managers: managers.length };
+  return { user: WIN_USER, meId: me ? me.id : '', name: me ? me.name : WIN_USER, isManager: !SH_ON() || !managers.length || !!(me && me.manager), managers: managers.length,
+    approval: s.approval || { enabled: true, newTasks: true, exempt: [] }, hierIds: U.hierIds(s) };
 }
 function sharedInfo() {
   const id = identity();
@@ -201,13 +219,17 @@ function stageShared() {
   db.personal.linkOrder = db.links.filter((l) => l.common).map((l) => l.id);
   const r = space.stage(db, identity());
   if (r.rejected.length) {
-    const why = { delete: 'Seuls les responsables peuvent supprimer', archive: 'Seuls les responsables peuvent archiver', unshare: 'Seuls l\'auteur ou un responsable peuvent rendre privé', settings: 'Seuls les responsables peuvent modifier l\'équipe, la hiérarchie et les groupes', gone: 'Élément supprimé entre-temps par un responsable' };
+    const why = { delete: 'Seuls les responsables peuvent supprimer', archive: 'Seuls les responsables peuvent archiver', unshare: 'Seuls l\'auteur ou un responsable peuvent rendre privé', settings: 'Seuls les responsables peuvent modifier ces réglages de l\'équipe', gone: 'Élément supprimé entre-temps par un responsable', assign: 'Seuls les responsables peuvent attribuer les tâches', ack: 'Seul un responsable peut cocher « pris en compte »', approval: 'Seuls les responsables approuvent les propositions' };
     const msgs = [...new Set(r.rejected.map((x) => why[x.reason] + (x.kind === 'settings' ? '' : ` : « ${x.title} »`)))];
     sendNotice(msgs.slice(0, 3).map((text) => ({ type: 'refus', text })));
-    setImmediate(() => { rebuildShared(); broadcast(); });
   }
+  if (r.proposed && r.proposed.length) {
+    const t = [...new Set(r.proposed)];
+    sendNotice([{ type: 'info', text: `📨 Envoyé aux responsables pour approbation : ${t.slice(0, 3).map((x) => '« ' + x + ' »').join(', ')}${t.length > 3 ? '…' : ''}` }]);
+  }
+  if (r.rejected.length || (r.proposed && r.proposed.length)) setImmediate(() => { rebuildShared(); broadcast(); });
   const shKeys = Object.keys(SHARED_SETTINGS);
-  return { ...db, tasks: r.local.tasks, links: r.local.links, docs: [], contacts: [], absences: [],
+  return { ...db, tasks: r.local.tasks, links: r.local.links, docs: [], contacts: [], absences: [], proposals: [],
     // copie des réglages communs : utile hors connexion ou si le partage est désactivé
     settings: { ...db.settings, ...Object.fromEntries(shKeys.map((k) => [k, db.settings[k]])) } };
 }
@@ -222,7 +244,7 @@ function rebuildShared() {
   const links = v.links.map(ov('links')).sort((a, b) => (ord.has(a.id) ? ord.get(a.id) : 1e6) - (ord.has(b.id) ? ord.get(b.id) : 1e6));
   db.tasks = [...db.tasks.filter((t) => t.private && !tIds.has(t.id)), ...v.tasks.map(ov('tasks'))];
   db.links = [...db.links.filter((l) => !l.common && !lIds.has(l.id)), ...links];
-  db.docs = v.docs.map(ov('docs')); db.contacts = v.contacts.map(ov('contacts')); db.absences = v.absences;
+  db.docs = v.docs.map(ov('docs')); db.contacts = v.contacts.map(ov('contacts')); db.absences = v.absences; db.proposals = v.proposals || [];
   for (const k of Object.keys(SHARED_SETTINGS)) if (v.settings[k] !== undefined) db.settings[k] = v.settings[k];
   if (!db.settings.me) { const id = identity(); if (id.meId) db.settings.me = id.meId; }
 }
@@ -1449,6 +1471,27 @@ async function makeGuidePDF() {
     });
   } finally { win.destroy(); }
 }
+/** Document PDF à partir d'un HTML fourni par la fenêtre (feuille d'absence…). */
+async function htmlToPDF(html) {
+  const file = path.join(BASE_DIR, 'cache', 'doc-' + uid() + '.html');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, html, 'utf8');
+  const win = new BrowserWindow({ show: false, width: 900, height: 1270, webPreferences: { sandbox: true, contextIsolation: true, javascript: false } });
+  try {
+    await win.loadFile(file);
+    await new Promise((r) => setTimeout(r, 300));
+    return await win.webContents.printToPDF({ printBackground: true, pageSize: 'A4', preferCSSPageSize: true, margins: { marginType: 'none' } });
+  } finally { win.destroy(); try { fs.unlinkSync(file); } catch (_) { /* ignore */ } }
+}
+ipcMain.handle('pdf:save', async (_e, job) => {
+  job = job || {};
+  const pdf = await htmlToPDF(String(job.html || ''));
+  if (process.env.MT_OUT) { const f = path.join(process.env.MT_OUT, (job.name || 'document') + '.pdf'); fs.writeFileSync(f, pdf); return { ok: true, file: f, size: pdf.length }; }
+  const r = await dialog.showSaveDialog(mainWin, { title: job.title || 'Enregistrer le document', defaultPath: (job.name || 'document').replace(/[\\/:*?"<>|]+/g, '_') + '.pdf', filters: [{ name: 'PDF', extensions: ['pdf'] }] });
+  if (r.canceled || !r.filePath) return { ok: false, canceled: true };
+  fs.writeFileSync(r.filePath, pdf); shell.openPath(r.filePath);
+  return { ok: true, file: r.filePath };
+});
 ipcMain.on('help:open', (_e, page) => openHelp(page));
 ipcMain.on('help:close', () => { if (helpWin && !helpWin.isDestroyed()) helpWin.close(); });
 ipcMain.handle('help:pdf', async () => {
@@ -1472,6 +1515,7 @@ ipcMain.handle('data:save', (_e, payload) => {
   if (Array.isArray(payload.docs)) db.docs = payload.docs;
   if (Array.isArray(payload.contacts)) db.contacts = payload.contacts;
   if (Array.isArray(payload.absences)) db.absences = payload.absences;
+  if (Array.isArray(payload.proposals)) db.proposals = payload.proposals;
   if (payload.settings && typeof payload.settings === 'object') {
     const sh = db.settings.shared || {};
     db.settings = deepMerge(defaultData().settings, payload.settings);
@@ -1643,6 +1687,7 @@ ipcMain.handle('shared:disable', (_e, keepCopy) => {
     db.tasks = myTasks; db.links = myLinks; db.docs = []; db.contacts = []; db.absences = [];
   }
   db.settings.shared = { ...(db.settings.shared || {}), enabled: false };
+  db.proposals = [];
   db.personal = { tasks: {} };
   stopShared();
   writeNow(); broadcast(); updateTray();

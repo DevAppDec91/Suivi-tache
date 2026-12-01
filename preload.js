@@ -33,6 +33,7 @@ contextBridge.exposeInMainWorld('api', {
     onStatus: (cb) => ipcRenderer.on('shared-status', (_e, s) => cb(s)),
     onNotice: (cb) => ipcRenderer.on('shared-notice', (_e, n) => cb(n))
   },
+  savePDF: (job) => ipcRenderer.invoke('pdf:save', job),
   pickContacts: () => ipcRenderer.invoke('contacts:pick'),
   searchContacts: (q) => ipcRenderer.invoke('contacts:search', q),
   sendMail: (job) => ipcRenderer.invoke('mail:send', job),

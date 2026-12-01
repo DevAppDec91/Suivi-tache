@@ -454,7 +454,7 @@
 <figure><img src="{{img}}/partage-mes-taches.png" alt="Mon espace et Équipe"><figcaption>Le menu est divisé en « Mon espace » et « Équipe » ; le voyant en bas indique la connexion au dossier commun.</figcaption></figure>
 <h2>Ce qui est commun, ce qui reste personnel</h2>
 <table><tr><th>👥 Commun à l'équipe</th><th>👤 Personnel (sur votre poste)</th></tr>
-<tr><td>Tâches d'équipe : ajout, modification, attribution, avancement, notes<br>Planning (Gantt), Kanban, calendrier et statistiques de l'équipe<br>Planning des [[absences|absences]]<br>[[documents|Documents utiles]] et carnet d'adresses<br>Liens communs<br>Équipe, hiérarchie, groupes de personnes, thèmes</td>
+<tr><td>Tâches d'équipe : ajout et modification (approuvés par un responsable), attribution par les responsables<br>Planning (Gantt), Kanban, calendrier et statistiques de l'équipe<br>Planning des [[absences|absences]]<br>[[documents|Documents utiles]] et carnet d'adresses<br>Liens communs<br>Équipe, hiérarchie, groupes de personnes, thèmes</td>
 <td>Tâches privées 🔒<br>Mails à traiter (mails signalés d'Outlook)<br>Mes rendez-vous Outlook<br>Mes liens<br>« Ma journée », rappels personnels, couleurs et aspect des barres, favoris ★<br>Organisation des pages (encarts, colonnes, filtres, modèles), apparence, réglages Outlook et calendrier</td></tr></table>
 <p>Chacun choisit donc sa propre présentation : masquer un lien commun, changer sa couleur ou l'ajouter à sa journée ne change rien chez les collègues.</p>
 <h2>Le dossier commun</h2>
@@ -470,6 +470,7 @@
 <li><b>Mails à traiter</b> : les mails marqués d'un drapeau dans Outlook (voir [[outlook|Outlook]]) ; toujours privés.</li>
 <li><b>Mes rendez-vous</b> : vos réunions Outlook des prochains jours, avec un bouton pour créer une tâche de préparation.</li>
 <li><b>Mes liens</b> : vos liens personnels. Un clic droit → <i>Partager avec l'équipe</i> les fait passer dans les <b>Liens communs</b>.</li></ul>
+<p>Seuls les responsables <b>attribuent</b> les tâches d'équipe, et les ajouts et modifications des membres sont soumis à leur approbation : voir [[droits|Responsables et approbations]].</p>
 <p>Les rappels, le nombre affiché sur l'icône de la barre des tâches, le widget et l'envoi des échéances vers Outlook ne concernent que <b>vos</b> tâches.</p>
 <h2>Tâches privées 🔒</h2>
 <p>Cochez <b>🔒 Privée</b> dans la fiche d'une tâche (ou sélection multiple → Attribuer… → <i>Rendre privée(s)</i>) : elle ne quitte pas votre poste. Décochez pour la partager. Réglage « Nouvelles tâches privées par défaut » dans l'onglet Partage.</p>
@@ -481,36 +482,47 @@
 <p>Les changements des collègues apparaissent en quelques secondes. Si deux personnes modifient la même tâche, seuls les champs réellement modifiés sont enregistrés : l'un change l'avancement, l'autre l'échéance, les deux sont conservés. Si le même champ est modifié des deux côtés, la dernière modification est retenue et un message vous prévient.</p>
 <p>Quitter la version partagée (onglet Partage) ne touche pas au dossier commun ; vous pouvez garder une copie personnelle des éléments de l'équipe.</p>`);
 
-  page('droits', '🔒 Responsables, droits, historique et corbeille', 'version-partagee', ['droits', 'responsable', 'responsables', 'permission', 'supprimer', 'archiver', 'historique', 'journal', 'corbeille', 'restaurer', 'qui a modifié', 'traçabilité'], `
+  page('droits', '✅ Responsables, approbations, historique et corbeille', 'version-partagee', ['droits', 'responsable', 'responsables', 'permission', 'approbation', 'approuver', 'refuser', 'proposition', 'propositions', 'valider', 'attribuer', 'attribution', 'supprimer', 'archiver', 'historique', 'journal', 'corbeille', 'restaurer', 'qui a modifié', 'traçabilité'], `
 <h2>Qui peut faire quoi ?</h2>
 <table><tr><th>Action</th><th>Membre</th><th>Responsable</th></tr>
-<tr><td>Ajouter, modifier, attribuer, terminer une tâche d'équipe</td><td>✔</td><td>✔</td></tr>
+<tr><td>Ajouter une tâche d'équipe</td><td>✔ (soumise à approbation)</td><td>✔</td></tr>
+<tr><td>Modifier une tâche d'équipe</td><td>✔ (soumise à approbation)</td><td>✔</td></tr>
+<tr><td><b>Attribuer</b> une tâche (personnes, groupes, hiérarchie)</td><td>—</td><td>✔</td></tr>
+<tr><td>Approuver ou refuser les propositions</td><td>—</td><td>✔</td></tr>
 <tr><td>Ajouter et modifier documents, liens communs, contacts</td><td>✔</td><td>✔</td></tr>
-<tr><td>Saisir ses propres absences</td><td>✔</td><td>✔</td></tr>
-<tr><td>Saisir les absences des autres</td><td>—</td><td>✔</td></tr>
-<tr><td>Supprimer ou archiver un élément commun</td><td>— (sauf un élément créé il y a moins de 10 minutes, pour corriger une erreur)</td><td>✔</td></tr>
-<tr><td>Modifier l'équipe, la hiérarchie, les groupes, la note associée</td><td>— (seulement indiquer « Moi »)</td><td>✔</td></tr>
+<tr><td>Saisir ses propres absences et contraintes</td><td>✔</td><td>✔</td></tr>
+<tr><td>Saisir celles des autres, cocher « pris en compte »</td><td>—</td><td>✔</td></tr>
+<tr><td>Supprimer ou archiver un élément commun</td><td>— (sauf un élément créé il y a moins de 10 minutes)</td><td>✔</td></tr>
+<tr><td>Modifier l'équipe, la hiérarchie, les groupes et les réglages communs</td><td>— (seulement indiquer « Moi »)</td><td>✔</td></tr>
 <tr><td>Restaurer depuis la corbeille</td><td>—</td><td>✔</td></tr></table>
-<p>Les responsables sont désignés par la case <b>Resp.</b> dans Configuration → Équipe (ou Hiérarchie). Tant qu'aucun responsable n'est désigné, tout le monde a tous les droits.</p>
-<p>Vos tâches privées et vos liens personnels restent entièrement sous votre contrôle.</p>
+<p>Les responsables sont désignés par la case <b>Resp.</b> dans Configuration → Équipe (ou Hiérarchie). Tant qu'aucun responsable n'est désigné, tout le monde a tous les droits. Vos tâches privées et vos liens personnels restent entièrement sous votre contrôle.</p>
+<h2>✅ Approbation des modifications</h2>
+<p>Quand un membre ajoute ou modifie une tâche d'équipe, la tâche n'est pas modifiée tout de suite : une <b>proposition</b> est envoyée aux responsables (message « 📨 Envoyé aux responsables pour approbation »). La tâche affiche <b>⏳ modif. proposée</b> (ou <b>⏳ à approuver</b> pour une nouvelle tâche) et le bouton de la fiche devient <b>📨 Proposer la modification</b>. Plusieurs modifications successives du même membre sur la même tâche sont regroupées dans une seule proposition ; tant qu'une nouvelle tâche n'est pas approuvée, son auteur peut encore la corriger librement.</p>
+<p>Les responsables traitent les propositions dans le menu <b>✅ Approbations</b> (le nombre en attente y est affiché) ou directement dans la fiche de la tâche : chaque proposition montre les champs changés (<i>avant → après</i>) ; <b>Approuver</b> applique les changements, <b>Refuser…</b> permet d'indiquer un motif (une nouvelle tâche refusée est supprimée). Un avertissement apparaît si la tâche a été modifiée depuis la proposition. L'auteur est prévenu de la décision à l'ouverture suivante ; il retrouve ses propositions dans <b>Mes propositions</b>, où il peut aussi les retirer.</p>
+<p>Réglages (responsables) : Configuration → Équipe → <b>✅ Approbation des modifications</b> : activer ou non l'approbation, l'exiger aussi pour les nouvelles tâches, et dispenser d'approbation l'avancement et les étapes, le fait de terminer une tâche, ou les notes et pièces jointes.</p>
 <h2>Historique</h2>
 <p>Chaque modification d'un élément commun est tracée : qui, quand, quoi (et quels champs). Consultez-le dans la [[fiche|fiche]] d'une tâche (bouton <b>🕘 Historique</b>), dans <b>Archives</b> ou dans l'onglet <b>Partage</b>. La fiche indique aussi « Créé par … · modifié par … le … ».</p>
 <h2>Corbeille</h2>
 <p>Un élément supprimé n'est pas perdu : il va dans la <b>corbeille de l'équipe</b> (Archives → 🗑 Corbeille de l'équipe, réservée aux responsables), d'où il peut être <b>restauré</b> ou supprimé définitivement.</p>`);
 
-  page('absences', '🌴 Absences de l\'équipe', 'version-partagee', ['absences', 'absence', 'congés', 'vacances', 'rtt', 'formation', 'déplacement', 'maladie', 'télétravail', 'planning des absences', 'disponibilité', 'absents'], `
-<figure><img src="{{img}}/absences.png" alt="Planning des absences"><figcaption>Le planning des absences de l'équipe.</figcaption></figure>
-<p>Le menu <b>🌴 Absences</b> présente les absences de toute l'équipe sur plusieurs semaines : une ligne par personne, une colonne par jour (week-ends et jours fériés hachurés, aujourd'hui en surbrillance).</p>
-<h2>Saisir une absence</h2>
-<ul><li>Cliquez dans votre ligne sur un jour, ou <b>glissez sur plusieurs jours</b> ; ou bouton <b>＋ Absence</b>.</li>
-<li>Choisissez le type : Congés, RTT, Formation, Déplacement, Maladie, Télétravail ou Autre, éventuellement une demi-journée (matin / après-midi) et un commentaire visible par l'équipe.</li>
-<li>La fenêtre indique le nombre de jours ouvrés, un chevauchement éventuel et <b>les tâches de la personne qui arrivent à échéance pendant l'absence</b>.</li>
-<li>Cliquez sur une absence pour la modifier ou la supprimer.</li></ul>
-<p>Vos congés déjà saisis dans [[jours-non-travailles|Jours non travaillés]] peuvent être ajoutés d'un clic (lien sous le planning).</p>
-<h2>Où les absences sont-elles utilisées ?</h2>
-<ul><li><b>Ma journée</b> affiche « 🌴 Absents aujourd'hui ».</li>
-<li>Dans la fiche d'une tâche, un avertissement ⚠ apparaît si une personne attribuée est absente entre le début et l'échéance.</li></ul>
-<p>Filtres : toute l'équipe, moi, l'équipe sans la hiérarchie, la hiérarchie, ou un groupe. Périodes de 4 semaines à 6 mois, avec ◀ ▶ pour avancer ou reculer.</p>`);
+  page('absences', '🌴 Absences et contraintes', 'version-partagee', ['absences', 'absence', 'contraintes', 'contrainte', 'créneau', 'créneaux', 'demi-journée', 'congés', 'vacances', 'rtt', 'formation', 'déplacement', 'maladie', 'télétravail', 'astreinte', 'réunion fixe', 'pris en compte', 'feuille d\'absence', 'planning des absences', 'disponibilité', 'absents'], `
+<figure><img src="{{img}}/absences.png" alt="Planning des absences"><figcaption>Le planning des absences et contraintes de l'équipe.</figcaption></figure>
+<p>Le menu <b>🌴 Absences</b> présente les absences et contraintes de toute l'équipe : une ligne par personne, une colonne par jour, chaque jour étant découpé en <b>créneaux</b> (par défaut <b>5 créneaux de 8 h 30 à 17 h</b> : 8h30, 10h12, 11h54, 13h36, 15h18 → 17h00). Week-ends et jours fériés sont hachurés.</p>
+<h2>Absence ou contrainte ?</h2>
+<ul><li>Une <b>absence</b> (congés, RTT, formation, déplacement, maladie…) rend la personne indisponible : elle apparaît dans « Absents aujourd'hui » et déclenche une alerte dans la fiche des tâches qui lui sont attribuées.</li>
+<li>Une <b>contrainte</b> (télétravail, réunion fixe, astreinte, rendez-vous…) la rend partiellement disponible : elle apparaît dans « Contraintes du jour » et en barre hachurée.</li></ul>
+<p>La liste des absences et contraintes, les heures de début et de fin de journée et le nombre de créneaux se règlent dans <b>Configuration → onglet 🌴 Absences</b> (responsables).</p>
+<h2>Saisir</h2>
+<ul><li>Cliquez dans votre ligne : la journée entière est proposée. <b>Glissez</b> sur plusieurs créneaux ou plusieurs jours pour une période précise. Ou bouton <b>＋ Saisir</b>.</li>
+<li>Choisissez le type, les dates, le créneau de début et de fin (raccourcis <i>Journée entière / Matin / Après-midi</i>) et ajoutez un <b>💬 commentaire</b> visible par l'équipe.</li>
+<li>La fenêtre indique la durée, un chevauchement éventuel et les tâches de la personne qui arrivent à échéance pendant l'absence.</li>
+<li>Chaque membre saisit <b>ses propres</b> absences et contraintes ; un responsable peut saisir celles de tous.</li></ul>
+<h2>✔ Pris en compte</h2>
+<p>Un responsable coche <b>✔ Pris en compte par un responsable</b> dans la saisie : la barre devient pleine et affiche ✔ (les saisies non encore prises en compte sont en pointillés, leur nombre est rappelé sous le planning). Si le membre modifie ensuite les dates, le type ou les créneaux, la coche est retirée et la saisie doit être de nouveau prise en compte.</p>
+<h2>📄 Feuille d'absence</h2>
+<p>Le bouton <b>📄 Feuille d'absence</b> d'une saisie crée un PDF (nom, fonction, nature, période, durée, commentaire, prise en compte, signatures). <b>Modèle provisoire</b> : le modèle officiel sera intégré quand il sera fourni.</p>
+<p>Vos congés déjà saisis dans [[jours-non-travailles|Jours non travaillés]] peuvent être ajoutés d'un clic (lien sous le planning). Filtres : personnes (toute l'équipe, moi, hiérarchie, un groupe) et absences / contraintes ; périodes de 4 semaines à 6 mois.</p>`);
+
 
   // =====================================================================
   page('integrations', 'Outlook et Excel', null, ['intégrations'], '');
@@ -672,7 +684,7 @@
       })
       .replace(/\{\{img\}\}/g, imgBase || 'img');
   }
-  const HELP = { pages: P, byId, order, VIEW_PAGE, render, version: '3.0.0' };
+  const HELP = { pages: P, byId, order, VIEW_PAGE, render, version: '3.1.0' };
   if (typeof module !== 'undefined' && module.exports) module.exports = HELP;
   else window.HELP = HELP;
 })();

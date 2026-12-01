@@ -17,6 +17,7 @@
     <button class="nav" data-view="mylinks" data-sh><span class="ico">🔖</span> <span class="lbl">Mes liens</span></button>
     <div class="nav-sec" data-sh>👥 Équipe</div>
     <button class="nav active" data-view="tasks"><span class="ico" data-ico>✔</span> <span class="lbl">Tâches</span> <span class="count" id="nav-late"></span></button>
+    <button class="nav" data-view="approvals" hidden><span class="ico">✅</span> Approbations <span class="count" id="nav-appr"></span></button>
     <button class="nav" data-view="kanban"><span class="ico">▥</span> Kanban</button>
     <button class="nav" data-view="calendar"><span class="ico">📅</span> Calendrier</button>
     <button class="nav" data-view="gantt"><span class="ico">▤</span> Planning (Gantt)</button>
@@ -146,6 +147,18 @@
     </section>
 
     <!-- ======================= STATISTIQUES ======================= -->
+    <!-- ======================= APPROBATIONS ======================= -->
+    <section class="view" id="view-approvals">
+      <div class="view-head">
+        <h1>Approbations</h1>
+        <div class="seg" id="ap-tabs"><button data-s="pending" class="on">⏳ En attente</button><button data-s="done">🗂 Décisions récentes</button></div>
+        <div class="spacer"></div>
+        <button class="btn primary" id="ap-all">✅ Tout approuver</button>
+      </div>
+      <div class="status-line" id="ap-hint"></div>
+      <div class="card" id="ap-list"></div>
+    </section>
+
     <!-- ======================= RENDEZ-VOUS ======================= -->
     <section class="view" id="view-meetings">
       <div class="view-head">
@@ -162,11 +175,12 @@
     <!-- ======================= ABSENCES ======================= -->
     <section class="view" id="view-absences">
       <div class="view-head">
-        <h1>Absences de l'équipe</h1>
-        <button class="btn primary" id="ab-new">＋ Absence</button>
+        <h1>Absences et contraintes</h1>
+        <button class="btn primary" id="ab-new">＋ Saisir</button>
         <button class="btn" id="ab-prev" title="Période précédente">◀</button><button class="btn" id="ab-today">Aujourd'hui</button><button class="btn" id="ab-next" title="Période suivante">▶</button>
         <select id="ab-weeks" style="width:120px"><option value="4">4 semaines</option><option value="8" selected>8 semaines</option><option value="13">3 mois</option><option value="26">6 mois</option></select>
         <select id="ab-filter" style="width:190px"></select>
+        <select id="ab-cat" style="width:200px"><option value="">Absences et contraintes</option><option value="absence">🌴 Absences seulement</option><option value="contrainte">⛔ Contraintes seulement</option></select>
         <div class="spacer"></div>
         <div class="ab-legend" id="ab-legend"></div>
       </div>
