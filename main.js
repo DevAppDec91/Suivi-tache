@@ -1521,6 +1521,47 @@ if (process.env.MT_SHOT) {
     await js(`(() => { const h = document.querySelectorAll('.lgroup h3')[1]; const r = h.getBoundingClientRect(); openGroupMenu(h.parentElement.dataset.theme, r.left + 40, r.bottom); })()`); await wait(300); await shot(mainWin, 'links-gmenu'); await js(`hideCtx()`);
     await js(`(() => { const v = lv(); v.size = 'mini'; v.cols = 4; v.showHidden = true; save(); renderLinks(); })()`); await wait(300); await shot(mainWin, 'links-mini');
     await js(`(() => { D.settings.linksView = JSON.parse(JSON.stringify(LV_DEF)); delete D.links[0].hidden; delete D.links[1].showTarget; delete D.links[1].icon; save(); renderLinks(); })()`);
+    // ---- colonnes libres : glisser un encart sous un autre / en bas d'une autre colonne
+    mainWin.setSize(1100, 900); await wait(300);
+    const mz = await js(`(async () => {
+      const out = {};
+      const th = (id, name, color) => { if (!D.settings.themes.find(t => t.id === id)) D.settings.themes.push({ id, name, color }); };
+      th('th-cssct', 'CSSCT', '#ef4444'); th('th-log', 'Logiciel', '#14b8a6');
+      const mk = (theme, n, type) => { for (let i = 0; i < n; i++) D.links.push({ id: 'mz-' + theme + i, name: theme.slice(3) + ' ' + (i + 1), type: type || 'web', target: 'https://exemple.fr/' + theme + i, theme }); };
+      mk('th-work', 7); mk('th-admin', 2, 'appli'); mk('th-tools', 2); mk('th-perso', 1, 'dossier'); mk('th-cssct', 3, 'dossier'); mk('th-log', 10, 'appli');
+      D.settings.linksView = { width: 400 }; save(); renderLinks();
+      const cols = () => [...document.querySelectorAll('#links-grid .lcol')].map(c => [...c.querySelectorAll(':scope > .lgroup .gname')].map(x => x.textContent));
+      out.ncol = LINK_NCOL; out.before = cols(); out.showTarget = lv().showTarget; out.smalls = document.querySelectorAll('.link .ln small').length;
+      const drag = (fromId, toEl, below) => {
+        const h = document.querySelector('.lgroup[data-theme="' + fromId + '"] h3');
+        const dt = new DataTransfer();
+        h.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: dt }));
+        toEl.scrollIntoView({ block: 'center' }); const r = toEl.getBoundingClientRect(); const x = r.left + r.width / 2, y = below ? r.bottom - 3 : r.top + 3;
+        const t = document.elementFromPoint(x, y);
+        t.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: x, clientY: y }));
+        t.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: x, clientY: y }));
+        h.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: dt }));
+      };
+      // Personnel sous Administratif (en haut de l'encart Outils/CSSCT de la colonne de droite)
+      const adm = document.querySelector('.lgroup[data-theme="th-admin"]');
+      const nextOfAdm = adm.nextElementSibling;
+      drag('th-perso', nextOfAdm.classList.contains('lgroup') ? nextOfAdm : adm.parentElement.querySelector('.lcol-end'), false);
+      out.step1 = cols();
+      const adm2 = document.querySelector('.lgroup[data-theme="th-perso"]'); const nx = adm2.nextElementSibling;
+      drag('th-cssct', nx.classList.contains('lgroup') ? nx : adm2.parentElement.querySelector('.lcol-end'), false);
+      out.step2 = cols();
+      // Logiciel en bas de la colonne de droite
+      drag('th-log', document.querySelectorAll('#links-grid .lcol-end')[1], true);
+      out.step3 = cols();
+      out.colOf = lv().colOf;
+      return out; })()`);
+    console.log('[TEST masonry]', JSON.stringify(mz));
+    await js(`document.querySelector('#links-grid').scrollIntoView({ block: 'start' })`); await wait(300); await shot(mainWin, 'links-masonry');
+    await js(`(() => { const r = document.querySelector('.lgroup[data-theme="th-log"] h3'); const dt = new DataTransfer(); r.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: dt })); const c = document.querySelector('.lcol'); document.querySelector('#view-links').scrollTop = 0; c.scrollIntoView({ block: 'start' }); const b = c.getBoundingClientRect(); const t = document.elementFromPoint(b.left + 30, b.top + 5); t.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt, clientX: b.left + 30, clientY: b.top + 5 })); })()`);
+    await wait(200); await shot(mainWin, 'links-masonry-drag');
+    await js(`document.querySelector('#links-grid').dispatchEvent(new DragEvent('dragend', { bubbles: true }))`);
+    await js(`(() => { D.links = D.links.filter(l => !l.id.startsWith('mz-')); D.settings.themes = D.settings.themes.filter(t => !['th-cssct', 'th-log'].includes(t.id)); D.settings.linksView = {}; save(); renderLinks(); })()`);
+    mainWin.setSize(1500, 950);
     await js(`editLink(D.links[1])`); await wait(500); await shot(mainWin, 'links-edit'); await js(`closeModal()`);
     // ---- documents utiles + carnet d'adresses
     fs.writeFileSync(path.join(out, 'Procédure qualité.pdf'), 'x'.repeat(250000));

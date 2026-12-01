@@ -390,17 +390,18 @@
 <p>Le bouton <b>⚙ Affichage</b> (en haut de la page) règle toute la page ; les changements s'appliquent immédiatement :</p>
 <table><tr><th>Réglage</th><th>Effet</th></tr>
 <tr><td>Intitulé de la page</td><td>Remplace « Liens utiles » (titre et menu de gauche), par exemple « Mes accès ».</td></tr>
+<tr><td>Disposition</td><td><b>Colonnes libres</b> (par défaut) : les encarts s'empilent dans chaque colonne sans espace vide, et vous choisissez leur colonne par glisser-déposer. <b>Grille alignée</b> : les encarts sont rangés en lignes de même hauteur.</td></tr>
 <tr><td>Taille des encarts</td><td><b>Mini</b>, <b>Compacte</b>, Normale ou <b>Grande</b> : hauteur des lignes, taille du texte et des icônes.</td></tr>
 <tr><td>Colonnes / Largeur mini</td><td>Nombre de colonnes fixe (1 à 6) ou automatique selon la largeur minimale des encarts.</td></tr>
 <tr><td>Ordre des liens</td><td>Manuel (glisser-déposer) ou alphabétique.</td></tr>
-<tr><td>Afficher le chemin / l'adresse</td><td>Montre ou cache la ligne grise sous le nom de chaque lien.</td></tr>
+<tr><td>Afficher le chemin / l'adresse</td><td>Montre ou cache la ligne grise sous le nom de chaque lien (masquée par défaut ; un lien peut avoir son propre réglage).</td></tr>
 <tr><td>Icônes, nombre de liens, thèmes vides</td><td>Affichés ou non.</td></tr>
 <tr><td>Position et visibilité des encarts</td><td>Pour chaque encart : case pour l'afficher ou le masquer, intitulé personnalisé, ▲ ▼ pour le déplacer, ▾ pour le réduire.</td></tr></table>
 <h3>Directement sur un encart</h3>
-<ul><li><b>Glissez son titre</b> sur un autre encart pour prendre sa place.</li>
+<ul><li><b>Glissez son titre</b> : en disposition <i>colonnes libres</i>, déposez-le dans n'importe quelle colonne, entre deux encarts (un trait bleu montre l'emplacement) ou en bas d'une colonne (zone en pointillés) ; les autres encarts restent à leur place. Bouton <i>↺ Répartir automatiquement les encarts</i> dans ⚙ Affichage pour revenir à la répartition automatique. En grille alignée, l'encart prend la place de celui sur lequel il est déposé.</li>
 <li><b>Double-cliquez</b> sur le titre pour le renommer (l'intitulé ne change que sur cette page : le thème garde son nom ailleurs ; laissez vide pour reprendre le nom du thème).</li>
 <li>▾ / ▸ réduit ou déplie l'encart (seul le titre reste visible).</li>
-<li><b>⋯</b> ou clic droit sur le titre : réduire, <b>largeur double</b>, position (en premier, avant, après, en dernier), renommer, couleur du thème, masquer.</li></ul>
+<li><b>⋯</b> ou clic droit sur le titre : réduire, colonne de gauche / de droite (colonnes libres) ou <b>largeur double</b> (grille), position (en premier, avant, après, en dernier), renommer, couleur du thème, masquer.</li></ul>
 <h3>Sur un lien</h3>
 <p><b>Clic droit</b> sur un lien : ouvrir, modifier, <b>renommer</b> (intitulé affiché), changer l'<b>icône</b> (n'importe quel emoji), <b>afficher ou non son chemin</b>, <b>masquer le lien</b>, copier son adresse. Ces options existent aussi dans la fiche du lien (✎).</p>
 <p class="tip">Un lien ou un encart masqué n'est pas supprimé. Un rappel « 👁 … masqué(s) — afficher » apparaît sous les encarts ; cochez <i>Afficher les liens et encarts masqués</i> dans ⚙ Affichage pour les voir (en grisé) et les réafficher.</p>`);
@@ -603,7 +604,7 @@
       })
       .replace(/\{\{img\}\}/g, imgBase || 'img');
   }
-  const HELP = { pages: P, byId, order, VIEW_PAGE, render, version: '2.6.0' };
+  const HELP = { pages: P, byId, order, VIEW_PAGE, render, version: '2.7.0' };
   if (typeof module !== 'undefined' && module.exports) module.exports = HELP;
   else window.HELP = HELP;
 })();

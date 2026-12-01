@@ -1535,14 +1535,25 @@ async function linkFromPath(p) {
 }
 const LINK_ICONS = { dossier: '📁', fichier: '📄', appli: '🧩', web: '🌐' };
 // ---- réglages d'affichage de la page Liens (taille, disposition, intitulés…)
-const LV_DEF = { title: 'Liens utiles', size: 'normal', width: 320, cols: 0, sort: 'manuel', showTarget: true, showIcons: true, showCount: true, showEmpty: true, showHidden: false, noTheme: 'Sans thème', order: [], hidden: [], collapsed: [], wide: [], alias: {} };
+const LV_DEF = { title: 'Liens utiles', layout: 'colonnes', size: 'normal', width: 320, cols: 0, sort: 'manuel', showTarget: false, showIcons: true, showCount: true, showEmpty: true, showHidden: false, noTheme: 'Sans thème', order: [], hidden: [], collapsed: [], wide: [], alias: {} };
 function lv() {
   const v = D.settings.linksView && typeof D.settings.linksView === 'object' ? D.settings.linksView : (D.settings.linksView = {});
   for (const k in LV_DEF) if (v[k] === undefined) v[k] = JSON.parse(JSON.stringify(LV_DEF[k]));
   ['order', 'hidden', 'collapsed', 'wide'].forEach((k) => { if (!Array.isArray(v[k])) v[k] = []; });
   if (!v.alias || typeof v.alias !== 'object') v.alias = {};
+  if (!v.colOf || typeof v.colOf !== 'object') v.colOf = {};
+  // 2.7 : disposition en colonnes libres et chemins masqués par défaut
+  if (!v.mig27) { v.mig27 = true; v.showTarget = false; v.layout = 'colonnes'; }
   return v;
 }
+/** Nombre de colonnes affichées (fixe, ou selon la largeur de la fenêtre). */
+function linkColCount(v) {
+  if (+v.cols) return +v.cols;
+  const w = $('#links-grid').clientWidth || ($('#main') || document.body).clientWidth - 60;
+  return Math.max(1, Math.floor((w + 14) / ((Math.max(160, +v.width || 320)) + 14)));
+}
+let LINK_NCOL = 0;
+addEventListener('resize', () => { if (currentView === 'links' && lv().layout === 'colonnes' && linkColCount(lv()) !== LINK_NCOL) renderLinks(); });
 const LV_SIZES = [['mini', 'Mini'], ['compact', 'Compacte'], ['normal', 'Normale'], ['grand', 'Grande']];
 const toggleIn = (arr, id, on) => { const i = arr.indexOf(id); if (on && i < 0) arr.push(id); if (!on && i >= 0) arr.splice(i, 1); };
 function applyLinksTitle() {
@@ -1562,7 +1573,9 @@ function moveGroup(id, to) {
   const from = ids.indexOf(id); if (from < 0) return;
   const tgt = typeof to === 'string' ? ids.indexOf(to) : -1; // déposé sur un encart : prend sa place
   ids.splice(from, 1);
-  let at = typeof to === 'number' ? Math.max(0, Math.min(ids.length, from + to)) : to === 'start' ? 0 : to === 'end' ? ids.length : tgt < 0 ? ids.length : tgt;
+  let at;
+  if (to && typeof to === 'object') { const r = ids.indexOf(to.before ?? to.after); at = r < 0 ? ids.length : r + (to.after !== undefined ? 1 : 0); }
+  else at = typeof to === 'number' ? Math.max(0, Math.min(ids.length, from + to)) : to === 'start' ? 0 : to === 'end' ? ids.length : tgt < 0 ? ids.length : tgt;
   ids.splice(at, 0, id); v.order = ids;
 }
 const linkShowsTarget = (l, v) => (l.showTarget === undefined ? v.showTarget : l.showTarget);
@@ -1571,8 +1584,11 @@ function renderLinks() {
   const v = lv(); applyLinksTitle();
   const q = U.norm(linkQ);
   const grid = $('#links-grid');
-  grid.className = 'links-grid sz-' + v.size + (v.showIcons ? '' : ' no-ic');
-  grid.style.gridTemplateColumns = +v.cols ? `repeat(${+v.cols}, minmax(0, 1fr))` : `repeat(auto-fill, minmax(${Math.max(160, +v.width || 320)}px, 1fr))`;
+  const masonry = v.layout === 'colonnes';
+  grid.className = 'links-grid sz-' + v.size + (v.showIcons ? '' : ' no-ic') + (masonry ? ' masonry' : '');
+  const ncol = LINK_NCOL = masonry ? linkColCount(v) : 0;
+  grid.style.gridTemplateColumns = masonry ? `repeat(${ncol}, minmax(0, 1fr))` : +v.cols ? `repeat(${+v.cols}, minmax(0, 1fr))` : `repeat(auto-fill, minmax(${Math.max(160, +v.width || 320)}px, 1fr))`;
+  const cols = Array.from({ length: ncol }, () => ({ html: '', h: 0 }));
   const list = D.links.filter((l) => (!l.hidden || v.showHidden) && (!q || U.norm(l.name + ' ' + l.target).includes(q)));
   const nHid = D.links.filter((l) => l.hidden).length, gHid = v.hidden.length;
   let html = '';
@@ -1583,7 +1599,7 @@ function renderLinks() {
     if (v.sort === 'nom') items = [...items].sort((a, b) => a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }));
     if (!items.length && (g.id === '' || q || !v.showEmpty)) continue;
     const coll = v.collapsed.includes(g.id) && !q;
-    html += `<div class="lgroup${coll ? ' coll' : ''}${gHidden ? ' lhid' : ''}" data-theme="${g.id}" style="--c:${g.color};--cbg:${U.hexA(g.color, 0.15)}${v.wide.includes(g.id) && !+v.cols ? ';grid-column:span 2' : ''}">
+    const gh = `<div class="lgroup${coll ? ' coll' : ''}${gHidden ? ' lhid' : ''}" data-theme="${g.id}" style="--c:${g.color};--cbg:${U.hexA(g.color, 0.15)}${!masonry && v.wide.includes(g.id) && !+v.cols ? ';grid-column:span 2' : ''}">
       <h3 draggable="true" title="Glisser pour déplacer l'encart · double-clic pour renommer · clic droit pour les options"><button class="icon-btn gtog" data-gact="toggle" title="${coll ? 'Déplier' : 'Réduire'}">${coll ? '▸' : '▾'}</button><i></i><span class="gname">${U.esc(g.name)}${gHidden ? ' <em>(masqué)</em>' : ''}</span>${v.showCount ? `<small>${items.length}</small>` : '<small></small>'}<button class="icon-btn" data-gact="menu" title="Options de l'encart">⋯</button><button class="icon-btn" data-addto="${g.id}" title="Ajouter un lien dans ce thème">＋</button></h3>
       ${coll ? '' : items.map((l) => `<div class="link${l.hidden ? ' lhid' : ''}" draggable="true" data-id="${l.id}" title="${U.esc(l.target)}${l.args ? ' ' + U.esc(l.args) : ''}">
         ${v.showIcons ? `<div class="li">${U.esc(l.icon || LINK_ICONS[l.type] || '🔗')}</div>` : ''}
@@ -1591,7 +1607,13 @@ function renderLinks() {
         <div class="acts"><button class="icon-btn" data-lact="edit" title="Modifier">✎</button><button class="icon-btn" data-lact="del" title="Supprimer">🗑</button></div>
       </div>`).join('') || '<div class="drop-hint" style="margin:10px;border-width:1px">Glissez un élément ici</div>'}
     </div>`;
+    if (!masonry) { html += gh; continue; }
+    // colonne choisie par l'utilisateur, sinon la moins remplie
+    let c = v.colOf[g.id];
+    c = c === undefined ? cols.reduce((best, x, i) => (x.h < cols[best].h ? i : best), 0) : Math.min(ncol - 1, Math.max(0, +c));
+    cols[c].html += gh; cols[c].h += 1.6 + (coll ? 0 : Math.max(1, items.length));
   }
+  if (masonry && cols.some((c) => c.html)) html = cols.map((c, i) => `<div class="lcol" data-col="${i}">${c.html}<div class="lcol-end" title="Déposez un encart ici pour le mettre en bas de cette colonne"></div></div>`).join('');
   if (!html) html = `<div class="empty card" style="grid-column:1/-1"><div class="big">🔗</div>Aucun lien${q ? ' ne correspond' : ''}.</div>`;
   if ((nHid || gHid) && !v.showHidden) html += `<div class="status-line" style="grid-column:1/-1">👁 ${[nHid ? nHid + ' lien(s) masqué(s)' : '', gHid ? gHid + ' encart(s) masqué(s)' : ''].filter(Boolean).join(' et ')} — <a href="#" id="lv-showhid" style="color:var(--accent2)">afficher</a></div>`;
   html += '<div class="drop-hint" id="drop-any" style="grid-column:1/-1">Déposez ici des dossiers, fichiers, applications (.exe / raccourcis) ou adresses web pour les ajouter</div>';
@@ -1614,8 +1636,9 @@ function openGroupMenu(id, x, y) {
   const coll = v.collapsed.includes(id), wide = v.wide.includes(id), hid = v.hidden.includes(id);
   ctx.innerHTML = `<div class="pop-title">${U.esc(g.name)}</div>
     <button class="pop-item" data-g="toggle">${coll ? '▸ Déplier l\'encart' : '▾ Réduire l\'encart'}</button>
-    <button class="pop-item" data-g="wide">${wide ? '⬌ Largeur simple' : '⬌ Largeur double'}</button>
+    ${v.layout === 'colonnes' ? '' : `<button class="pop-item" data-g="wide">${wide ? '⬌ Largeur simple' : '⬌ Largeur double'}</button>`}
     <div class="pop-sec">Position</div>
+    ${v.layout === 'colonnes' ? '<button class="pop-item" data-g="colL">⇐ Colonne de gauche</button><button class="pop-item" data-g="colR">⇒ Colonne de droite</button>' : ''}
     <button class="pop-item" data-g="start">⇤ En premier</button>
     <button class="pop-item" data-g="prev">← Avant (gauche / haut)</button>
     <button class="pop-item" data-g="next">→ Après (droite / bas)</button>
@@ -1635,6 +1658,10 @@ function openGroupMenu(id, x, y) {
     if (a === 'toggle') toggleIn(v.collapsed, id, !coll);
     else if (a === 'wide') toggleIn(v.wide, id, !wide);
     else if (a === 'start' || a === 'end') moveGroup(id, a);
+    else if (a === 'colL' || a === 'colR') {
+      $$('#links-grid .lcol').forEach((c) => $$(':scope > .lgroup', c).forEach((g) => { if (v.colOf[g.dataset.theme] === undefined) v.colOf[g.dataset.theme] = +c.dataset.col; }));
+      const cur = +(v.colOf[id] ?? 0); v.colOf[id] = Math.max(0, Math.min(LINK_NCOL - 1, cur + (a === 'colR' ? 1 : -1)));
+    }
     else if (a === 'prev') moveGroup(id, -1);
     else if (a === 'next') moveGroup(id, 1);
     else if (a === 'rename') return renameGroup(id);
@@ -1702,18 +1729,50 @@ $('#links-grid').addEventListener('click', async (e) => {
 // glisser-déposer (réorganisation des liens et des encarts + ajout depuis l'Explorateur / le navigateur)
 $('#links-grid').addEventListener('dragstart', (e) => {
   const h = e.target.closest && e.target.closest('.lgroup h3');
-  if (h) { e.dataTransfer.setData('application/x-lgroup', h.parentElement.dataset.theme); e.dataTransfer.effectAllowed = 'move'; h.parentElement.classList.add('dragging'); return; }
+  if (h) { DRAG_G = h.parentElement.dataset.theme; e.dataTransfer.setData('application/x-lgroup', DRAG_G); e.dataTransfer.effectAllowed = 'move'; h.parentElement.classList.add('dragging'); $('#links-grid').classList.add('gdrag'); return; }
   const el = e.target.closest('.link'); if (!el) return;
   e.dataTransfer.setData('application/x-link', el.dataset.id); e.dataTransfer.effectAllowed = 'move'; el.classList.add('dragging');
 });
-$('#links-grid').addEventListener('dragend', () => $$('.link.dragging, .lgroup.dragging').forEach((x) => x.classList.remove('dragging')));
+let DRAG_G = null;
+const clearGDrop = () => $$('#links-grid .drop-before, #links-grid .drop-after, #links-grid .lcol.drop-end').forEach((x) => x.classList.remove('drop-before', 'drop-after', 'drop-end'));
+$('#links-grid').addEventListener('dragend', () => { DRAG_G = null; clearGDrop(); $('#links-grid').classList.remove('gdrag'); $$('.link.dragging, .lgroup.dragging').forEach((x) => x.classList.remove('dragging')); });
+/** Où tomberait l'encart glissé : { col, before } (before = id de l'encart suivant, null = bas de colonne). */
+function groupDropTarget(e) {
+  const grid = $('#links-grid');
+  let col = e.target.closest('.lcol');
+  if (!col) { // entre deux colonnes : la plus proche horizontalement
+    const cs = $$('.lcol', grid); if (!cs.length) return null;
+    col = cs.reduce((best, c) => { const r = c.getBoundingClientRect(); const d = Math.abs(e.clientX - (r.left + r.width / 2)); return d < best.d ? { c, d } : best; }, { c: cs[0], d: Infinity }).c;
+  }
+  const gs = $$(':scope > .lgroup', col).filter((g) => g.dataset.theme !== DRAG_G);
+  const next = gs.find((g) => { const r = g.getBoundingClientRect(); return e.clientY < r.top + r.height / 2; });
+  return { col: +col.dataset.col, colEl: col, before: next ? next.dataset.theme : null, beforeEl: next || null };
+}
 $('#links-grid').addEventListener('dragover', (e) => {
+  if (DRAG_G !== null && lv().layout === 'colonnes') {
+    e.preventDefault(); clearGDrop();
+    const t = groupDropTarget(e); if (!t) return;
+    if (t.beforeEl) t.beforeEl.classList.add('drop-before'); else t.colEl.classList.add('drop-end');
+    return;
+  }
   const g = e.target.closest('.lgroup, #drop-any'); if (!g) return;
   e.preventDefault(); $$('.lgroup.drop, .drop-hint.over').forEach((x) => x.classList.remove('drop', 'over'));
   g.classList.add(g.id === 'drop-any' ? 'over' : 'drop');
 });
 $('#links-grid').addEventListener('dragleave', (e) => { if (!e.relatedTarget || !$('#links-grid').contains(e.relatedTarget)) $$('.lgroup.drop, .drop-hint.over').forEach((x) => x.classList.remove('drop', 'over')); });
 $('#links-grid').addEventListener('drop', async (e) => {
+  if (DRAG_G !== null && lv().layout === 'colonnes') {
+    e.preventDefault(); clearGDrop();
+    const t = groupDropTarget(e); const id = DRAG_G; DRAG_G = null; $('#links-grid').classList.remove('gdrag');
+    if (!t) return;
+    const v = lv();
+    // fige la position actuelle de tous les encarts, puis place celui-ci
+    $$('#links-grid .lcol').forEach((c) => $$(':scope > .lgroup', c).forEach((g) => { v.colOf[g.dataset.theme] = +c.dataset.col; }));
+    v.colOf[id] = t.col;
+    if (t.before !== null) moveGroup(id, { before: t.before });
+    else { const inCol = linkGroups().filter((g) => g.id !== id && v.colOf[g.id] === t.col); if (inCol.length) moveGroup(id, { after: inCol[inCol.length - 1].id }); }
+    save(); renderLinks(); return;
+  }
   const g = e.target.closest('.lgroup, #drop-any'); if (!g) return;
   e.preventDefault(); $$('.lgroup.drop, .drop-hint.over').forEach((x) => x.classList.remove('drop', 'over'));
   const theme = g.dataset.theme ?? '';
@@ -1764,6 +1823,7 @@ function openLinksLook() {
   const groups = linkGroups();
   lvPop.innerHTML = `<div class="pop-title">⚙ Affichage des liens</div>
     <div class="lk"><label>Intitulé de la page</label><input type="text" data-v="title" value="${U.esc(v.title)}" style="flex:1;min-width:0"></div>
+    <div class="lk"><label>Disposition</label>${sel('layout', [['colonnes', 'Colonnes libres (encarts empilés)'], ['grille', 'Grille alignée']])}</div>
     <div class="lk"><label>Taille des encarts</label>${sel('size', LV_SIZES)}</div>
     <div class="lk"><label>Colonnes</label>${sel('cols', [['0', 'Automatique'], ['1', '1'], ['2', '2'], ['3', '3'], ['4', '4'], ['5', '5'], ['6', '6']])}</div>
     <div class="lk" ${+v.cols ? 'style="opacity:.45"' : ''}><label>Largeur mini</label><input type="range" min="180" max="560" step="10" value="${v.width}" data-v="width" data-num ${+v.cols ? 'disabled' : ''}><small style="width:44px;text-align:right">${v.width} px</small></div>
@@ -1781,7 +1841,8 @@ function openLinksLook() {
       <button class="icon-btn" data-coll title="${v.collapsed.includes(g.id) ? 'Déplier' : 'Réduire'}">${v.collapsed.includes(g.id) ? '▸' : '▾'}</button></div>`).join('')}</div>
     <div class="pop-sep"></div>
     <div class="lk" style="justify-content:space-between"><button class="btn small" id="lv-collall">▸ Tout réduire</button><button class="btn small" id="lv-expall">▾ Tout déplier</button><button class="btn small" id="lv-reset">Réinitialiser</button></div>
-    <div class="status-line" style="font-size:11.5px">Astuces : glissez le titre d'un encart pour le déplacer, double-cliquez dessus pour le renommer ; clic droit sur un lien pour le masquer, le renommer ou cacher son chemin.</div>`;
+    ${v.layout === 'colonnes' ? '<div class="lk"><button class="btn small" id="lv-recol" title="Oublie les colonnes choisies : les encarts se répartissent automatiquement">↺ Répartir automatiquement les encarts</button></div>' : ''}
+    <div class="status-line" style="font-size:11.5px">Astuces : glissez le titre d'un encart vers une autre colonne ou entre deux encarts pour le déplacer, double-cliquez dessus pour le renommer ; clic droit sur un lien pour le masquer, le renommer ou cacher son chemin.</div>`;
   const btn = $('#btn-links-look').getBoundingClientRect();
   lvPop.hidden = false;
   lvPop.style.top = (btn.bottom + 6) + 'px';
@@ -1799,7 +1860,7 @@ lvPop.addEventListener('input', (e) => {
   v[k] = t.type === 'checkbox' ? t.checked : t.dataset.num !== undefined ? +t.value : t.value;
   if (k === 'width') t.nextElementSibling.textContent = t.value + ' px';
   save(); renderLinks();
-  if (k === 'cols' || k === 'showHidden' || k === 'showEmpty') openLinksLook();
+  if (k === 'cols' || k === 'showHidden' || k === 'showEmpty' || k === 'layout') openLinksLook();
 });
 lvPop.addEventListener('change', (e) => {
   if (e.target.dataset.vis === undefined) return;
@@ -1812,7 +1873,8 @@ lvPop.addEventListener('click', (e) => {
   else if (row && b.dataset.coll !== undefined) toggleIn(v.collapsed, row.dataset.id, !v.collapsed.includes(row.dataset.id));
   else if (b.id === 'lv-collall') v.collapsed = linkGroups().map((g) => g.id);
   else if (b.id === 'lv-expall') v.collapsed = [];
-  else if (b.id === 'lv-reset') { D.settings.linksView = JSON.parse(JSON.stringify(LV_DEF)); }
+  else if (b.id === 'lv-reset') { D.settings.linksView = { ...JSON.parse(JSON.stringify(LV_DEF)), mig27: true }; }
+  else if (b.id === 'lv-recol') { v.colOf = {}; }
   else return;
   save(); renderLinks(); openLinksLook();
 });

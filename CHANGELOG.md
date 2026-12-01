@@ -1,5 +1,9 @@
 # Historique des versions
 
+## 2.7.0
+- Liens utiles : disposition **colonnes libres** (par défaut) — les encarts s'empilent sans espace vide et se déplacent par glisser-déposer du titre vers n'importe quelle colonne, entre deux encarts ou en bas d'une colonne ; menu ⋯ « Colonne de gauche / de droite » ; « Répartir automatiquement ». La grille alignée reste disponible.
+- Le chemin / l'adresse sous le nom des liens est masqué par défaut.
+
 ## 2.6.0
 - Nouvel onglet **📑 Documents utiles** : chaque élément peut avoir un fichier, un lien, ou les deux ; thème, description, favori ; copie facultative dans `MesTaches-data\Documents` ; glisser-déposer (un dépôt sur un document le complète).
 - **Envoi par mail** d'un ou plusieurs documents : destinataires À/Cc depuis le carnet, groupes, derniers destinataires ; pièce jointe, lien et/ou emplacement du fichier ; signature Outlook ; vérification avant envoi ou envoi direct. Messagerie par défaut (mailto) si Outlook classique est absent.

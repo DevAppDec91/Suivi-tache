@@ -215,6 +215,16 @@ input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent);
 .lv-row input[type="text"] { flex: 1; min-width: 0; padding: 3px 7px; font-size: 12.5px; }
 .lv-row .icon-btn { padding: 2px 5px; font-size: 10px; }
 .lv-row .icon-btn:disabled { opacity: .3; cursor: default; }
+.links-grid.masonry { align-items: start; }
+.lcol { display: flex; flex-direction: column; gap: inherit; min-width: 0; min-height: 60px; }
+.links-grid.masonry .lcol { gap: 14px; }
+.links-grid.masonry.sz-mini .lcol { gap: 8px; }
+.links-grid.masonry.sz-compact .lcol { gap: 10px; }
+.links-grid.masonry.sz-grand .lcol { gap: 18px; }
+.lcol-end { min-height: 10px; flex: 1; border-radius: 10px; }
+.gdrag .lcol-end { min-height: 60px; border: 2px dashed var(--line2); }
+.lcol.drop-end .lcol-end { border-color: var(--accent); background: rgba(79,140,255,.08); }
+.lgroup.drop-before { box-shadow: 0 -4px 0 -1px var(--accent); }
 .drop-hint { border: 2px dashed var(--line2); border-radius: 12px; padding: 14px; text-align: center; color: var(--muted); font-size: 13px; }
 .drop-hint.over { border-color: var(--accent); color: var(--text); background: rgba(79,140,255,.08); }
 
