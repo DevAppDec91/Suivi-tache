@@ -137,7 +137,7 @@
 <li><b>☑ Étapes</b> — voir [[etapes|Étapes]].</li>
 <li><b>🔁 Récurrence</b> — voir [[recurrence|Tâches récurrentes]].</li>
 <li><b>🔔 Rappels</b> — rappels à date et heure précises, voir [[rappels|Rappels]].</li>
-<li><b>📎 Pièces jointes</b> — fichiers, dossiers ou liens web liés à la tâche : boutons <i>Fichier…</i>, <i>Dossier…</i>, <i>Lien web…</i> ou glisser-déposer depuis l'Explorateur. Le bouton ↗ les ouvre.</li>
+<li><b>📎 Pièces jointes</b> — fichiers, dossiers ou liens web liés à la tâche : boutons <i>Fichier…</i>, <i>Dossier…</i>, <i>Lien web…</i> ou glisser-déposer depuis l'Explorateur (un raccourci est remplacé par sa cible). Le bouton ↗ les ouvre.</li>
 <li><b>💬 Notes</b> — journal de suivi daté (« Appelé le fournisseur, relance lundi »). <kbd>Ctrl</kbd>+<kbd>Entrée</kbd> ajoute la note.</li></ul>
 <h2>Boutons du bas</h2>
 <ul><li><b>Supprimer</b> / <b>Archiver</b>.</li>
@@ -368,11 +368,20 @@
 <p>La liste en haut permet de limiter les statistiques à un thème.</p>`);
 
   // =====================================================================
-  page('liens', '🔗 Liens utiles', null, ['liens', 'raccourcis', 'dossier', 'application', 'site internet', 'favoris', 'url', 'réseau', 'glisser-déposer'], `
+  page('liens', '🔗 Liens utiles', null, ['liens', 'raccourcis', 'raccourci', 'lnk', 'url', 'cible', 'arguments', 'dossier', 'application', 'site internet', 'favoris', 'url', 'réseau', 'glisser-déposer'], `
 <p>Rassemblez vos accès fréquents — dossiers (y compris réseau), fichiers, applications, sites internet — classés par <b>thème</b>. Un clic les ouvre.</p>
 <h2>Ajouter un lien</h2>
 <ul><li>Bouton <b>＋ Ajouter un lien</b> (ou ＋ dans un thème) : nom, type, adresse ou chemin (<i>Parcourir…</i>), thème. <b>Tester</b> vérifie qu'il s'ouvre.</li>
 <li><b>Glisser-déposer</b> : déposez un dossier, un fichier, un raccourci <code>.lnk</code>, un <code>.exe</code> ou une adresse web (depuis le navigateur) sur un thème.</li></ul>
+<h2>Raccourcis Windows et Internet</h2>
+<p>Quand vous déposez (ou choisissez avec <i>Parcourir…</i>) un <b>raccourci</b> — par exemple une icône du Bureau (<code>.lnk</code>) ou un favori Internet (<code>.url</code>) — Mes Tâches <b>lit sa cible réelle</b> et l'enregistre à la place du raccourci :</p>
+<table><tr><th>Raccourci déposé</th><th>Lien enregistré</th></tr>
+<tr><td>Raccourci vers un programme</td><td>Application : chemin du <code>.exe</code> + <b>arguments</b> + dossier de démarrage (ex. <code>mstsc.exe /v:serveur01</code>)</td></tr>
+<tr><td>Raccourci vers un dossier (local ou réseau)</td><td>Dossier : ex. <code>\\\\serveur\\partage\\Qualité</code></td></tr>
+<tr><td>Raccourci vers un document</td><td>Fichier : le document lui-même</td></tr>
+<tr><td>Favori Internet <code>.url</code></td><td>Site internet : l'adresse web</td></tr></table>
+<p>Le lien continue donc de fonctionner même si le raccourci du Bureau est supprimé ou déplacé. Les liens et pièces jointes déjà enregistrés vers des raccourcis sont convertis automatiquement au démarrage. Les champs <b>Arguments</b> et <b>Dossier de démarrage</b> de la fiche d'un lien (type Application) restent modifiables.</p>
+<p class="warn">Certains raccourcis n'ont pas de cible lisible (applications du Microsoft Store, raccourcis d'installation « publiés ») : le raccourci lui-même est alors conservé, et il s'ouvre normalement.</p>
 <p>Variables d'environnement acceptées : <code>%USERPROFILE%\\Documents</code>, <code>%APPDATA%</code>… Pour une application : chemin du <code>.exe</code>, raccourci, ou simple commande (<code>notepad</code>, <code>calc.exe</code>).</p>
 <h2>Organiser</h2>
 <p>Glissez un lien vers un autre thème pour le reclasser, ou sur un autre lien pour changer l'ordre. Survolez un lien pour le modifier (✎) ou le supprimer (🗑). Les thèmes se gèrent dans [[configuration|Configuration]].</p>`);
@@ -535,7 +544,7 @@
       })
       .replace(/\{\{img\}\}/g, imgBase || 'img');
   }
-  const HELP = { pages: P, byId, order, VIEW_PAGE, render, version: '2.3.1' };
+  const HELP = { pages: P, byId, order, VIEW_PAGE, render, version: '2.4.0' };
   if (typeof module !== 'undefined' && module.exports) module.exports = HELP;
   else window.HELP = HELP;
 })();

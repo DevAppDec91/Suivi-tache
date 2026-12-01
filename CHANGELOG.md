@@ -1,5 +1,10 @@
 # Historique des versions
 
+## 2.4.0
+- Liens utiles et pièces jointes : un raccourci déposé ou choisi (`.lnk` du Bureau, favori Internet `.url`) est remplacé par sa **cible réelle** (programme + arguments + dossier de démarrage, dossier local ou réseau, document, adresse web).
+- Conversion automatique des liens déjà enregistrés vers des raccourcis.
+- Fiche d'un lien « Application » : champs Arguments et Dossier de démarrage.
+
 ## 2.3.1
 - Données toujours enregistrées à côté du programme, quel que soit le nom de l'exécutable.
 - Boutons « Créer un raccourci sur le Bureau » et « Ajouter au menu Démarrer ».

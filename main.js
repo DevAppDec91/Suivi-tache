@@ -866,6 +866,112 @@ function openExternalSafe(url) {
   } catch (e) { /* ignore */ }
   return Promise.resolve();
 }
+// ---------------------------------------------------------------- Raccourcis Windows (.lnk) et Internet (.url)
+/** Lecture d'un fichier .lnk (format MS-SHLLINK), utilisée si l'API Windows n'est pas disponible. */
+function parseLnk(buf, lnkPath) {
+  if (buf.length < 0x4c || buf.readUInt32LE(0) !== 0x4c) throw new Error('Raccourci invalide');
+  const flags = buf.readUInt32LE(0x14);
+  const isUnicode = !!(flags & 0x80);
+  let off = 0x4c;
+  let idTarget = '';
+  if (flags & 0x01) { // LinkTargetIDList
+    const len = buf.readUInt16LE(off);
+    try { idTarget = idListPath(buf.subarray(off + 2, off + 2 + len)); } catch (e) { /* ignore */ }
+    off += 2 + len;
+  }
+  const cstr = (o, uni) => {
+    if (uni) { let e = o; while (e + 1 < buf.length && (buf[e] || buf[e + 1])) e += 2; return buf.toString('utf16le', o, e); }
+    let e = o; while (e < buf.length && buf[e]) e++; return buf.toString('latin1', o, e);
+  };
+  let target = '';
+  if (flags & 0x02) { // LinkInfo
+    const li = off;
+    const liSize = buf.readUInt32LE(li), liHead = buf.readUInt32LE(li + 4), liFlags = buf.readUInt32LE(li + 8);
+    const uniOk = liHead >= 0x24;
+    let suffix = '';
+    if (uniOk && buf.readUInt32LE(li + 32)) suffix = cstr(li + buf.readUInt32LE(li + 32), true); else if (buf.readUInt32LE(li + 24)) suffix = cstr(li + buf.readUInt32LE(li + 24), false);
+    if (liFlags & 0x01) {
+      const base = uniOk && buf.readUInt32LE(li + 28) ? cstr(li + buf.readUInt32LE(li + 28), true) : cstr(li + buf.readUInt32LE(li + 16), false);
+      target = base + suffix;
+    } else if (liFlags & 0x02) {
+      const cn = li + buf.readUInt32LE(li + 20);
+      const netName = cstr(cn + buf.readUInt32LE(cn + 8), false);
+      target = netName + (suffix ? '\\' + suffix : '');
+    }
+    off += liSize;
+  }
+  const strings = {};
+  for (const [bit, key] of [[0x04, 'name'], [0x08, 'relative'], [0x10, 'cwd'], [0x20, 'args'], [0x40, 'icon']]) {
+    if (!(flags & bit)) continue;
+    const n = buf.readUInt16LE(off); off += 2;
+    strings[key] = isUnicode ? buf.toString('utf16le', off, off + n * 2) : buf.toString('latin1', off, off + n);
+    off += isUnicode ? n * 2 : n;
+  }
+  if (!target && idTarget) target = idTarget;
+  if (!target && strings.relative && lnkPath) target = path.win32.resolve(path.win32.dirname(lnkPath), strings.relative);
+  return { target, args: strings.args || '', cwd: strings.cwd || '', description: strings.name || '' };
+}
+/** Reconstitue le chemin à partir de la liste d'éléments (IDList) d'un raccourci. */
+function idListPath(list) {
+  const ansi = (b, o) => { let e = o; while (e < b.length && b[e]) e++; return b.toString('latin1', o, e); };
+  const uni = (b, o) => { let e = o; while (e + 1 < b.length && (b[e] || b[e + 1])) e += 2; return b.toString('utf16le', o, e); };
+  let root = '', parts = [], p = 0;
+  while (p + 2 <= list.length) {
+    const size = list.readUInt16LE(p); if (size < 3) break;
+    const it = list.subarray(p + 2, p + size); const t = it[0];
+    if ((t & 0x70) === 0x20) { root = ansi(it, 1); parts = []; } // lecteur « C:\ »
+    else if ((t & 0x70) === 0x40) { root = ansi(it, 3); parts = []; } // emplacement réseau « \\serveur\partage »
+    else if ((t & 0x70) === 0x30) { // dossier / fichier
+      let name;
+      if (t & 0x04) name = uni(it, 12);
+      else {
+        name = ansi(it, 12);
+        // bloc d'extension 0xBEEF0004 (nom long en Unicode), repéré par sa signature
+        const sig = it.indexOf(Buffer.from([0x04, 0x00, 0xef, 0xbe]), 12);
+        const q = sig - 4;
+        if (sig > 0 && q >= 12 && q + 8 <= it.length) {
+          const ver = it.readUInt16LE(q + 2);
+          const lo = q + (ver >= 9 ? 46 : ver >= 8 ? 42 : ver >= 7 ? 38 : ver >= 3 ? 20 : 18);
+          const long = lo < it.length ? uni(it, lo) : '';
+          if (long) name = long;
+        }
+      }
+      if (name) parts.push(name);
+    }
+    p += size;
+  }
+  if (!root) return '';
+  return (root.endsWith('\\') ? root : root + '\\') + parts.join('\\');
+}
+const APP_EXT = ['.exe', '.bat', '.cmd', '.com', '.msc', '.cpl', '.ps1', '.vbs', '.appref-ms'];
+function describeTarget(target, name, extra) {
+  let isDir = false;
+  try { isDir = fs.statSync(expandEnv(target)).isDirectory(); } catch (e) { isDir = !path.extname(target) && !/^[a-z]+:\/\//i.test(target); }
+  const ext = path.extname(target).toLowerCase();
+  return { type: isDir ? 'dossier' : APP_EXT.includes(ext) ? 'appli' : 'fichier', target, args: (extra && extra.args) || '', cwd: (extra && extra.cwd) || '', name };
+}
+/** Raccourci → { type, target, args, cwd, name } ; null si ce n'est pas un raccourci ou s'il ne peut pas être lu. */
+function resolveShortcut(p) {
+  if (!p) return null;
+  const ext = path.extname(p).toLowerCase();
+  const name = path.basename(p, path.extname(p));
+  try {
+    if (ext === '.url' || ext === '.website') {
+      const m = /^\s*URL\s*=\s*(.+?)\s*$/mi.exec(fs.readFileSync(p, 'latin1'));
+      if (!m) return null;
+      const url = m[1];
+      if (/^file:/i.test(url)) { try { return describeTarget(require('url').fileURLToPath(url), name); } catch (e) { return null; } }
+      return { type: 'web', target: url, args: '', cwd: '', name };
+    }
+    if (ext !== '.lnk') return null;
+    let info = null;
+    if (process.platform === 'win32') { try { const r = shell.readShortcutLink(p); info = { target: r.target, args: r.args || '', cwd: r.cwd || '' }; } catch (e) { /* format non standard */ } }
+    if (!info || !info.target) { try { info = parseLnk(fs.readFileSync(p), p); } catch (e) { /* ignore */ } }
+    if (!info || !info.target) return null; // ex. raccourci d'une application du Microsoft Store
+    return describeTarget(info.target, name, info);
+  } catch (e) { return null; }
+}
+
 async function openLink(link) {
   const target = expandEnv(link.target).trim();
   if (!target) return { ok: false, error: 'Cible vide' };
@@ -873,6 +979,18 @@ async function openLink(link) {
     const url = /^[a-z][a-z0-9+.-]*:/i.test(target) ? target : 'https://' + target;
     await openExternalSafe(url);
     return { ok: true };
+  }
+  // application avec arguments (issue d'un raccourci)
+  if (link.type === 'appli' && link.args && process.platform === 'win32') {
+    return new Promise((resolve) => {
+      try {
+        const cwd = expandEnv(link.cwd || '') || path.dirname(target);
+        const child = require('child_process').spawn(`"${target}" ${expandEnv(link.args)}`, { shell: true, cwd: fs.existsSync(cwd) ? cwd : undefined, detached: true, stdio: 'ignore', windowsHide: false });
+        child.on('error', (e) => resolve({ ok: false, error: e.message }));
+        child.unref();
+        setTimeout(() => resolve({ ok: true }), 300);
+      } catch (e) { resolve({ ok: false, error: e.message }); }
+    });
   }
   if (link.type === 'appli' && !/[\\/]/.test(target) && process.platform === 'win32') {
     // commande simple (calc.exe, notepad, ...) — lancée via le shell Windows
@@ -1125,6 +1243,7 @@ ipcMain.handle('backup:import', async () => {
 });
 ipcMain.handle('outlook:sync', async () => { const r = await syncOutlook(); broadcast(); return r; });
 ipcMain.handle('link:open', (_e, link) => openLink(link));
+ipcMain.handle('path:resolve', (_e, p) => resolveShortcut(p));
 ipcMain.handle('link:pick', async (_e, type) => {
   const props = type === 'dossier' ? ['openDirectory'] : ['openFile'];
   const filters = type === 'appli' ? [{ name: 'Applications', extensions: ['exe', 'lnk', 'bat', 'cmd', 'url', 'appref-ms'] }, { name: 'Tous', extensions: ['*'] }] : [{ name: 'Tous', extensions: ['*'] }];

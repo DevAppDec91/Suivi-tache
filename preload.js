@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('api', {
   pickPath: (type) => ipcRenderer.invoke('link:pick', type),
   pathForFile: (file) => { try { return webUtils.getPathForFile(file); } catch (e) { return ''; } },
   isDirectory: (p) => ipcRenderer.invoke('path:isdir', p),
+  resolveShortcut: (p) => ipcRenderer.invoke('path:resolve', p),
   createShortcut: (where) => ipcRenderer.invoke('shortcut:create', where),
   openDataDir: () => ipcRenderer.invoke('open:datadir'),
   testReminder: () => ipcRenderer.invoke('reminders:test'),

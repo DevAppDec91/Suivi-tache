@@ -947,7 +947,7 @@ function editTask(t, preset) {
       else if (b.dataset.open !== undefined) { const r = await api.openLink(x.attachments[i]); if (!r.ok) toast('Impossible d\'ouvrir : ' + r.error, 'err'); }
       else if (b.id === 'att-file' || b.id === 'att-dir') {
         const ps = await api.pickFiles(b.id === 'att-dir');
-        ps.forEach((p) => x.attachments.push({ id: U.uid(), name: p.split(/[\\/]/).pop(), target: p, type: b.id === 'att-dir' ? 'dossier' : /\.(exe|lnk)$/i.test(p) ? 'appli' : 'fichier' }));
+        for (const p of ps) { const l = await linkFromPath(p); delete l.fromShortcut; x.attachments.push({ id: U.uid(), ...l, name: l.name || p.split(/[\\/]/).pop() }); }
         drawTabs();
       } else if (b.id === 'att-web') {
         const url = await promptBoxInline('Adresse web', 'https://…');
@@ -963,7 +963,7 @@ function editTask(t, preset) {
   $('#f-tab', m).addEventListener('dragover', (e) => { if (tab === 'att') { e.preventDefault(); const d = $('#att-drop', m); if (d) d.classList.add('over'); } });
   $('#f-tab', m).addEventListener('drop', async (e) => {
     if (tab !== 'att') return; e.preventDefault();
-    for (const f of e.dataTransfer.files) { const p = api.pathForFile(f); if (!p) continue; const dir = await api.isDirectory(p); x.attachments.push({ id: U.uid(), name: p.split(/[\\/]/).pop(), target: p, type: dir ? 'dossier' : 'fichier' }); }
+    for (const f of e.dataTransfer.files) { const p = api.pathForFile(f); if (!p) continue; const l = await linkFromPath(p); delete l.fromShortcut; x.attachments.push({ id: U.uid(), ...l, name: l.name || p.split(/[\\/]/).pop() }); }
     const url = (e.dataTransfer.getData('text/uri-list') || '').split(/\r?\n/).find((s) => /^https?:/i.test(s));
     if (!e.dataTransfer.files.length && url) x.attachments.push({ id: U.uid(), name: url.replace(/^https?:\/\/(www\.)?/, '').slice(0, 60), target: url, type: 'web' });
     drawTabs();
@@ -1524,6 +1524,15 @@ look.addEventListener('click', async (e) => {
 });
 
 // ============================================================ Liens
+const isShortcutPath = (p) => /\.(lnk|url|website)$/i.test(p || '');
+/** Fichier ou dossier déposé/choisi → lien ; un raccourci (.lnk / .url) est remplacé par sa cible réelle. */
+async function linkFromPath(p) {
+  const r = isShortcutPath(p) ? await api.resolveShortcut(p) : null;
+  if (r) return { ...r, fromShortcut: true };
+  const isDir = await api.isDirectory(p);
+  const name = p.split(/[\\/]/).pop().replace(/\.(exe|appref-ms|lnk|url)$/i, '');
+  return { name, type: isDir ? 'dossier' : /\.(exe|bat|cmd|appref-ms|lnk)$/i.test(p) ? 'appli' : 'fichier', target: p, args: '', cwd: '' };
+}
 const LINK_ICONS = { dossier: '📁', fichier: '📄', appli: '🧩', web: '🌐' };
 let linkQ = '';
 function renderLinks() {
@@ -1538,7 +1547,7 @@ function renderLinks() {
       <h3><i></i>${U.esc(g.name)}<small>${items.length}</small><button class="icon-btn" data-addto="${g.id}" title="Ajouter un lien dans ce thème">＋</button></h3>
       ${items.map((l) => `<div class="link" draggable="true" data-id="${l.id}" title="${U.esc(l.target)}">
         <div class="li">${LINK_ICONS[l.type] || '🔗'}</div>
-        <div class="ln"><b>${U.esc(l.name)}</b><small>${U.esc(l.target)}</small></div>
+        <div class="ln"><b>${U.esc(l.name)}</b><small>${U.esc(l.target)}${l.args ? ' ' + U.esc(l.args) : ''}</small></div>
         <div class="acts"><button class="icon-btn" data-lact="edit" title="Modifier">✎</button><button class="icon-btn" data-lact="del" title="Supprimer">🗑</button></div>
       </div>`).join('') || '<div class="drop-hint" style="margin:10px;border-width:1px">Glissez un élément ici</div>'}
     </div>`;
@@ -1589,18 +1598,22 @@ $('#links-grid').addEventListener('drop', async (e) => {
     return;
   }
   const added = [];
+  let converted = 0, unresolved = 0;
   for (const f of e.dataTransfer.files) {
     const p = api.pathForFile(f); if (!p) continue;
-    const isDir = await api.isDirectory(p);
-    const name = p.split(/[\\/]/).pop().replace(/\.(lnk|exe|url|appref-ms)$/i, '');
-    added.push({ id: U.uid(), name, type: isDir ? 'dossier' : /\.(exe|lnk|bat|cmd|appref-ms)$/i.test(p) ? 'appli' : /\.url$/i.test(p) ? 'web' : 'fichier', target: p, theme });
+    const l = await linkFromPath(p);
+    if (l.fromShortcut) converted++; else if (isShortcutPath(p)) unresolved++;
+    delete l.fromShortcut;
+    if (!l.args) delete l.args; if (!l.cwd) delete l.cwd;
+    added.push({ id: U.uid(), ...l, theme });
   }
+  if (converted) toast(`🔗 ${converted} raccourci(s) remplacé(s) par leur cible réelle`, 'ok');
+  if (unresolved) toast(`${unresolved} raccourci(s) n'ont pas pu être lus (ex. application du Microsoft Store) : le raccourci lui-même est utilisé`, 'err');
   if (!added.length) {
     const url = (e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain') || '').split(/\r?\n/).find((s) => /^https?:\/\//i.test(s.trim()));
     if (url) { let name = url; try { name = new URL(url).hostname.replace(/^www\./, ''); } catch (_) { /* ignore */ } added.push({ id: U.uid(), name, type: 'web', target: url.trim(), theme }); }
   }
   if (added.length) {
-    if (added[0].type === 'web' && added[0].target.toLowerCase().endsWith('.url')) added[0].type = 'fichier';
     D.links.push(...added); commit(); toast(added.length + ' lien(s) ajouté(s)', 'ok');
   }
 });
@@ -1622,24 +1635,37 @@ function editLink(l, preset) {
       </div>
       <label class="field"><span id="l-tl">Adresse / chemin *</span>
         <div style="display:flex;gap:8px"><input type="text" id="l-target" value="${U.esc(x.target)}" style="flex:1" placeholder="https://…  ou  C:\\Dossier  ou  \\\\serveur\\partage"><button class="btn" id="l-browse">Parcourir…</button></div></label>
+      <div class="grid2" id="l-appf"><label class="field"><span>Arguments (facultatif)</span><input type="text" id="l-args" value="${U.esc(x.args || '')}" placeholder="ex. /v:serveur01"></label><label class="field"><span>Dossier de démarrage (facultatif)</span><input type="text" id="l-cwd" value="${U.esc(x.cwd || '')}"></label></div>
       <label class="field"><span>Thème</span><select id="l-theme">${themeOptions(x.theme, true, '', true)}</select></label>
-      <div class="status-line">Les variables d'environnement sont acceptées (ex. <code>%USERPROFILE%\\Documents</code>). Pour une application : chemin du .exe, raccourci .lnk, ou commande simple (notepad, calc.exe…).</div>`,
+      <div class="status-line" id="l-info">Les variables d'environnement sont acceptées (ex. <code>%USERPROFILE%\\Documents</code>). Un raccourci (.lnk, .url) est automatiquement remplacé par sa cible réelle. Pour une application : chemin du .exe ou commande simple (notepad, calc.exe…).</div>`,
     footer: `<button class="btn" id="l-test">Tester</button><div class="spacer"></div><button class="btn" data-close>Annuler</button><button class="btn primary" id="l-ok">${isNew ? 'Ajouter' : 'Enregistrer'}</button>`,
     onMount: (m) => {
-      const upd = () => { $('#l-browse', m).style.display = $('#l-type', m).value === 'web' ? 'none' : ''; };
+      const upd = () => { $('#l-browse', m).style.display = $('#l-type', m).value === 'web' ? 'none' : ''; $('#l-appf', m).style.display = $('#l-type', m).value === 'appli' ? '' : 'none'; };
       $('#l-type', m).onchange = upd; upd();
-      $('#l-browse', m).onclick = async () => {
-        const p = await api.pickPath($('#l-type', m).value);
-        if (p) { $('#l-target', m).value = p; if (!$('#l-name', m).value) $('#l-name', m).value = p.split(/[\\/]/).pop().replace(/\.(lnk|exe)$/i, ''); }
+      // un raccourci saisi, collé ou choisi est remplacé par sa cible
+      const applyShortcut = async (p) => {
+        const r = await linkFromPath(p);
+        $('#l-target', m).value = r.target; $('#l-type', m).value = r.type;
+        $('#l-args', m).value = r.args || ''; $('#l-cwd', m).value = r.cwd || '';
+        if (!$('#l-name', m).value) $('#l-name', m).value = r.name;
+        upd();
+        if (r.fromShortcut) $('#l-info', m).innerHTML = `✓ Raccourci remplacé par sa cible : <code>${U.esc(r.target)}</code>${r.args ? ` <code>${U.esc(r.args)}</code>` : ''}`;
+        return r;
       };
-      const read = () => ({ ...x, name: $('#l-name', m).value.trim(), type: $('#l-type', m).value, target: $('#l-target', m).value.trim(), theme: $('#l-theme', m).value });
+      $('#l-browse', m).onclick = async () => { const p = await api.pickPath($('#l-type', m).value); if (p) await applyShortcut(p); };
+      $('#l-target', m).addEventListener('change', (e) => { if (isShortcutPath(e.target.value.trim())) applyShortcut(e.target.value.trim()); });
+      // glisser un fichier ou un raccourci directement sur la fiche
+      m.addEventListener('dragover', (e) => e.preventDefault());
+      m.addEventListener('drop', async (e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; const p = f && api.pathForFile(f); if (p) await applyShortcut(p); });
+      const read = () => { const y = { ...x, name: $('#l-name', m).value.trim(), type: $('#l-type', m).value, target: $('#l-target', m).value.trim(), theme: $('#l-theme', m).value, args: $('#l-args', m).value.trim(), cwd: $('#l-cwd', m).value.trim() }; if (y.type !== 'appli' || !y.args) delete y.args; if (y.type !== 'appli' || !y.cwd) delete y.cwd; return y; };
       $('#l-test', m).onclick = async () => { const r = await api.openLink(read()); if (!r.ok) toast('Échec : ' + r.error, 'err'); };
-      $('#l-ok', m).onclick = () => {
+      $('#l-ok', m).onclick = async () => {
+        if (isShortcutPath($('#l-target', m).value.trim())) await applyShortcut($('#l-target', m).value.trim());
         const y = read();
         if (!y.target) return toast('L\'adresse ou le chemin est obligatoire', 'err');
         if (!y.name) { try { y.name = y.type === 'web' ? new URL(/^[a-z]+:/i.test(y.target) ? y.target : 'https://' + y.target).hostname : y.target.split(/[\\/]/).filter(Boolean).pop(); } catch (_) { y.name = y.target; } }
         if (y.type === 'web' && !/^[a-z][a-z0-9+.-]*:/i.test(y.target)) y.target = 'https://' + y.target;
-        if (isNew) D.links.push(y); else Object.assign(l, y);
+        if (isNew) D.links.push(y); else { Object.assign(l, y); if (!y.args) delete l.args; if (!y.cwd) delete l.cwd; }
         closeModal(); commit();
       };
     }
@@ -2478,6 +2504,14 @@ async function importExcel() {
 (async function init() {
   [D, INFO] = await Promise.all([api.getData(), api.info()]);
   { const before = JSON.stringify(D.tasks); syncParents(); if (JSON.stringify(D.tasks) !== before) save(true, true); }
+  // liens et pièces jointes enregistrés vers un raccourci (.lnk / .url) → remplacés par leur cible
+  {
+    let n = 0;
+    const fix = async (o) => { if (!o || !isShortcutPath(o.target)) return; const r = await api.resolveShortcut(o.target); if (!r) return; Object.assign(o, { target: r.target, type: r.type }); if (r.args) o.args = r.args; if (r.cwd) o.cwd = r.cwd; if (!o.name || /\.(lnk|url)$/i.test(o.name)) o.name = r.name; n++; };
+    for (const l of D.links) await fix(l);
+    for (const t of D.tasks) for (const a of t.attachments || []) await fix(a);
+    if (n) { save(true, true); setTimeout(() => toast(`🔗 ${n} lien(s) vers des raccourcis remplacé(s) par leur cible réelle`, 'ok'), 800); }
+  }
   lastSnap = snapNow();
   $('#foot').innerHTML = `v${INFO.version}${INFO.portable ? ' · portable' : ''}<br>Ctrl+N : nouvelle tâche · Ctrl+Z : annuler`;
   renderAll();

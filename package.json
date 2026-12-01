@@ -1,7 +1,7 @@
 {
   "name": "suivi-tache",
   "productName": "Mes Taches",
-  "version": "2.3.1",
+  "version": "2.4.0",
   "description": "Gestionnaire de tâches portable pour Windows : échéances, rappels, Gantt, Kanban, équipe, Outlook, liens utiles",
   "main": "main.js",
   "author": {
