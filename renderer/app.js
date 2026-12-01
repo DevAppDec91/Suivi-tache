@@ -12,7 +12,7 @@ let saveT = null;
 let pendingSave = false;
 const UNDO = [], REDO = [];
 let lastSnap = null;
-const snapNow = () => JSON.stringify({ tasks: D.tasks, links: D.links, settings: D.settings });
+const snapNow = () => JSON.stringify({ tasks: D.tasks, links: D.links, docs: D.docs, contacts: D.contacts, settings: D.settings });
 function recordUndo() {
   const s = snapNow();
   if (lastSnap && s !== lastSnap) { UNDO.push(lastSnap); if (UNDO.length > 80) UNDO.shift(); REDO.length = 0; }
@@ -21,11 +21,11 @@ function recordUndo() {
 function save(now, noUndo) {
   clearTimeout(saveT);
   pendingSave = true;
-  const go = () => { saveT = null; if (!noUndo) recordUndo(); return api.save({ tasks: D.tasks, links: D.links, settings: D.settings }).finally(() => { if (!saveT) pendingSave = false; }); };
+  const go = () => { saveT = null; if (!noUndo) recordUndo(); return api.save({ tasks: D.tasks, links: D.links, docs: D.docs, contacts: D.contacts, settings: D.settings }).finally(() => { if (!saveT) pendingSave = false; }); };
   if (now) return go();
   saveT = setTimeout(go, 250);
 }
-function applySnap(s) { const o = JSON.parse(s); D.tasks = o.tasks; D.links = o.links; D.settings = o.settings; lastSnap = s; save(true, true); SEL.clear(); renderAll(); }
+function applySnap(s) { const o = JSON.parse(s); D.tasks = o.tasks; D.links = o.links; D.docs = o.docs || []; D.contacts = o.contacts || []; D.settings = o.settings; lastSnap = s; save(true, true); SEL.clear(); renderAll(); }
 function undo() {
   if (saveT) { clearTimeout(saveT); saveT = null; recordUndo(); }
   if (!UNDO.length) return toast('Rien à annuler');
@@ -184,7 +184,7 @@ document.addEventListener('mousemove', (e) => {
 });
 
 // ============================================================ Navigation
-const VIEWS = { tasks: () => renderTasks(), myday: () => renderMyDay(), kanban: () => renderKanban(), calendar: () => renderCalendar(), gantt: () => renderGantt(), links: () => renderLinks(), archives: () => renderArchives(), stats: () => renderStats(), config: () => renderConfig() };
+const VIEWS = { tasks: () => renderTasks(), myday: () => renderMyDay(), kanban: () => renderKanban(), calendar: () => renderCalendar(), gantt: () => renderGantt(), links: () => renderLinks(), docs: () => renderDocs(), archives: () => renderArchives(), stats: () => renderStats(), config: () => renderConfig() };
 function setView(v) {
   if (!VIEWS[v]) v = 'tasks';
   currentView = v;
@@ -195,7 +195,7 @@ function setView(v) {
 }
 $$('.nav[data-view]').forEach((n) => n.addEventListener('click', () => setView(n.dataset.view)));
 $('#nav-help').onclick = () => api.openHelp(HELP_PAGE());
-const HELP_PAGE = () => ($('#modal-bg').classList.contains('open') ? 'fiche' : ({ tasks: 'taches', myday: 'ma-journee', kanban: 'kanban', calendar: 'calendrier', gantt: 'gantt', links: 'liens', stats: 'statistiques', archives: 'archives', config: 'configuration' })[currentView] || 'accueil');
+const HELP_PAGE = () => ($('#modal-bg').classList.contains('open') ? 'fiche' : ({ tasks: 'taches', myday: 'ma-journee', kanban: 'kanban', calendar: 'calendrier', gantt: 'gantt', links: 'liens', docs: 'documents', stats: 'statistiques', archives: 'archives', config: 'configuration' })[currentView] || 'accueil');
 
 function renderAll() {
   U.applyAppearance(D.settings); applyLinksTitle();
@@ -750,7 +750,7 @@ function editTask(t, preset) {
     const b = e.target.closest('.whob');
     if (b && b.dataset.hgroup !== undefined) { const on = !b.classList.contains('on'); b.classList.toggle('on', on); hierIds().forEach((id) => { const hb = $(`#f-who [data-mid="${id}"]`, m); if (hb) hb.classList.toggle('on', on); }); return; }
     if (b) { b.classList.toggle('on'); const g = $('#f-who [data-hgroup]', m); if (g) g.classList.toggle('on', hierIds().every((id) => $(`#f-who [data-mid="${id}"]`, m)?.classList.contains('on'))); return; }
-    if (e.target.id === 'f-team') { e.preventDefault(); closeModal(); setView('config'); setTimeout(() => { const c = $('#cf-team'); if (c) c.scrollIntoView(); }, 100); }
+    if (e.target.id === 'f-team') { e.preventDefault(); closeModal(); cfgGoto('cf-team'); }
   });
   const readMain = () => {
     x.assignees = $$('#f-who .whob.on', m).map((b) => b.dataset.mid);
@@ -1878,6 +1878,400 @@ function editLink(l, preset) {
   });
 }
 
+// ============================================================ Documents utiles
+const DOCS = () => (D.docs = Array.isArray(D.docs) ? D.docs : []);
+const CONTACTS = () => (D.contacts = Array.isArray(D.contacts) ? D.contacts : []);
+const DOC_DEF = { copyToData: false, method: 'outlook', display: true, attach: true, insertLink: true, insertPath: false, subject: 'Document : {nom}', body: 'Bonjour,\n\n{intro}\n\n{liens}{chemins}Cordialement,', lastTo: [] };
+function ds() { const s = D.settings.docs && typeof D.settings.docs === 'object' ? D.settings.docs : (D.settings.docs = {}); for (const k in DOC_DEF) if (s[k] === undefined) s[k] = JSON.parse(JSON.stringify(DOC_DEF[k])); return s; }
+const baseName = (p) => String(p || '').split(/[\\/]/).filter(Boolean).pop() || '';
+function docIcon(d) {
+  if (!d.file) return '🌐';
+  const ext = (/\.([a-z0-9]+)$/i.exec(d.file) || [])[1] || '';
+  const m = { pdf: '📕', doc: '📘', docx: '📘', odt: '📘', rtf: '📘', xls: '📗', xlsx: '📗', xlsm: '📗', csv: '📗', ods: '📗', ppt: '📙', pptx: '📙', odp: '📙', png: '🖼', jpg: '🖼', jpeg: '🖼', gif: '🖼', bmp: '🖼', svg: '🖼', zip: '🗜', '7z': '🗜', rar: '🗜', msg: '✉', eml: '✉', txt: '📝', md: '📝', vsd: '📐', vsdx: '📐', dwg: '📐', mp4: '🎞', mp3: '🎵' };
+  return m[ext.toLowerCase()] || '📄';
+}
+const fmtSize = (n) => (n == null ? '' : n < 1024 ? n + ' o' : n < 1048576 ? Math.round(n / 1024) + ' Ko' : (n / 1048576).toFixed(n < 10485760 ? 1 : 0).replace('.', ',') + ' Mo');
+const isUrl = (s) => /^[a-z][a-z0-9+.-]*:\/\//i.test(String(s || '').trim()) || /^www\./i.test(String(s || '').trim());
+const normUrl = (s) => { s = String(s || '').trim(); return !s || /^[a-z][a-z0-9+.-]*:/i.test(s) || /^\\\\/.test(s) || /^[a-z]:\\/i.test(s) ? s : 'https://' + s; };
+const contactLabel = (c) => (c.name && c.email ? `${c.name} <${c.email}>` : c.email || c.name);
+const validEmail = (s) => /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/.test(String(s || '').trim());
+/** Ajoute ou met à jour des personnes dans le carnet (dédoublonnage sur l'adresse e-mail). */
+function upsertContacts(list, source) {
+  let added = 0, updated = 0; const out = [];
+  for (const c of list) {
+    const email = String(c.email || '').trim();
+    const ex = CONTACTS().find((x) => email ? (x.email || '').toLowerCase() === email.toLowerCase() : U.norm(x.name) === U.norm(c.name || ''));
+    if (ex) { ['name', 'title', 'dept', 'company', 'phone'].forEach((k) => { if (c[k] && !ex[k]) ex[k] = c[k]; }); if (c.list) ex.list = true; updated++; out.push(ex); continue; }
+    const n = { id: 'ct-' + U.uid(), name: c.name || email, email, title: c.title || '', dept: c.dept || '', company: c.company || '', phone: c.phone || '', group: c.group || '', fav: false, source: source || 'manuel' };
+    if (c.list) n.list = true;
+    CONTACTS().push(n); out.push(n); added++;
+  }
+  return { added, updated, items: out };
+}
+/** « Nom <a@b.fr>; c@d.fr, … » → [{ name, email }] */
+function parseAddresses(txt) {
+  const out = [];
+  for (const part of String(txt || '').split(/[;,\n]+/)) {
+    const p = part.trim(); if (!p) continue;
+    const m = /^(.*?)<([^>]+)>$/.exec(p);
+    if (m) out.push({ name: m[1].replace(/["']/g, '').trim(), email: m[2].trim() });
+    else if (validEmail(p)) out.push({ name: '', email: p });
+    else { const e = (p.match(/[^\s<>]+@[^\s<>]+/) || [])[0]; if (e) out.push({ name: p.replace(e, '').replace(/["'<>]/g, '').trim(), email: e }); }
+  }
+  return out.filter((c) => validEmail(c.email));
+}
+async function pickFromOutlook() {
+  toast('📇 Ouverture de l\'annuaire Outlook… (fenêtre « Sélectionner des noms »)');
+  const r = await api.pickContacts();
+  if (!r.ok) { toast('Annuaire Outlook indisponible : ' + r.error, 'err'); return []; }
+  if (r.canceled || !r.items.length) return [];
+  const noMail = r.items.filter((c) => !c.email);
+  if (noMail.length) toast(`${noMail.length} entrée(s) sans adresse e-mail ignorée(s)`, 'err');
+  const res = upsertContacts(r.items.filter((c) => c.email), 'outlook');
+  save();
+  toast(`📇 ${res.added} personne(s) ajoutée(s) au carnet${res.updated ? `, ${res.updated} déjà présente(s)` : ''}`, 'ok');
+  return res.items;
+}
+
+const DF = { q: '', theme: '' };
+const DSEL = new Set();
+function renderDocs() {
+  const q = U.norm(DF.q);
+  const sel = $('#doc-theme');
+  sel.innerHTML = '<option value="">Tous les thèmes</option>' + themeOptions(DF.theme, false) + '<option value="__none">Sans thème</option>';
+  sel.value = DF.theme;
+  const list = DOCS().filter((d) => (!DF.theme || (DF.theme === '__none' ? !U.themeOf(D.settings, d.theme) : d.theme === DF.theme))
+    && (!q || U.norm([d.name, d.description, d.file, d.url].join(' ')).includes(q)))
+    .sort((a, b) => (b.fav ? 1 : 0) - (a.fav ? 1 : 0) || a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }));
+  [...DSEL].forEach((id) => { if (!DOCS().some((d) => d.id === id)) DSEL.delete(id); });
+  $('#btn-doc-send').disabled = !DSEL.size;
+  $('#btn-doc-send').textContent = DSEL.size > 1 ? `✉ Envoyer la sélection (${DSEL.size})` : '✉ Envoyer la sélection';
+  let html = `<div class="doc-row head"><input type="checkbox" id="doc-all" title="Tout sélectionner" ${list.length && list.every((d) => DSEL.has(d.id)) ? 'checked' : ''}><span></span><span>Document</span><span>Thème</span><span>Fichier</span><span>Lien</span><span>Dernier envoi</span><span></span></div>`;
+  html += list.map((d) => {
+    const last = (d.sent || []).slice(-1)[0];
+    return `<div class="doc-row" data-id="${d.id}">
+      <input type="checkbox" data-dsel ${DSEL.has(d.id) ? 'checked' : ''}>
+      <div class="dic">${docIcon(d)}</div>
+      <div class="dn"><b>${d.fav ? '<span class="star" title="Favori">★</span> ' : ''}${U.esc(d.name)}</b><small>${U.esc(d.description || (d.file ? baseName(d.file) : d.url) || '')}</small></div>
+      <div>${d.theme ? themeChip(d.theme) : '<span class="muted">—</span>'}</div>
+      <div>${d.file ? `<button class="btn small" data-da="open" title="${U.esc(d.file)}">📄 Ouvrir</button><button class="icon-btn" data-da="folder" title="Afficher dans l'Explorateur">📂</button>` : '<span class="muted">—</span>'}</div>
+      <div>${d.url ? `<button class="btn small" data-da="url" title="${U.esc(d.url)}">🔗 Lien</button>` : '<span class="muted">—</span>'}</div>
+      <div class="dsent">${last ? `<span title="${U.esc((d.sent || []).slice(-5).reverse().map((s) => new Date(s.at).toLocaleString('fr-FR') + ' → ' + (s.to || []).join(', ')).join('\n'))}">${U.fmtDate(new Date(last.at), { day: '2-digit', month: 'short' })} · ${U.esc((last.to || []).slice(0, 2).join(', '))}${(last.to || []).length > 2 ? '…' : ''}</span>` : '<span class="muted">—</span>'}</div>
+      <div class="dacts"><span class="splitbtn"><button class="btn small primary" data-da="send" title="Envoyer par mail">✉ Envoyer</button><button class="btn small primary" data-da="quick" title="Transfert rapide à…">▾</button></span><button class="icon-btn" data-da="edit" title="Modifier">✎</button><button class="icon-btn" data-da="del" title="Supprimer">🗑</button></div>
+    </div>`;
+  }).join('');
+  if (!list.length) html += `<div class="empty"><div class="big">📑</div>${DOCS().length ? 'Aucun document ne correspond.' : 'Aucun document pour l\'instant.<br><small>Ajoutez un document (fichier), un lien, ou les deux — ou glissez-les ici depuis l\'Explorateur ou le navigateur.</small>'}</div>`;
+  html += '<div class="drop-hint" id="doc-drop" style="margin:12px">Déposez ici des fichiers (ou raccourcis) et des adresses web — déposés sur un document existant, ils complètent son fichier ou son lien</div>';
+  $('#docs-list').innerHTML = html;
+}
+$('#doc-search').oninput = (e) => { DF.q = e.target.value; renderDocs(); };
+$('#doc-theme').onchange = (e) => { if (e.target.value === '__newtheme') return; DF.theme = e.target.value; renderDocs(); };
+$('#btn-new-doc').onclick = () => editDoc();
+$('#btn-doc-send').onclick = () => { const l = DOCS().filter((d) => DSEL.has(d.id)); if (l.length) openSendDocs(l); };
+$('#docs-list').addEventListener('change', (e) => {
+  if (e.target.id === 'doc-all') { $$('#docs-list .doc-row[data-id]').forEach((r) => (e.target.checked ? DSEL.add(r.dataset.id) : DSEL.delete(r.dataset.id))); return renderDocs(); }
+  if (e.target.dataset.dsel !== undefined) { const id = e.target.closest('.doc-row').dataset.id; if (e.target.checked) DSEL.add(id); else DSEL.delete(id); renderDocs(); }
+});
+$('#docs-list').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-da]'); const row = e.target.closest('.doc-row[data-id]');
+  if (!row) return;
+  const d = DOCS().find((x) => x.id === row.dataset.id); if (!d) return;
+  const a = b ? b.dataset.da : null;
+  if (a === 'open') { const r = await api.openLink({ type: 'fichier', target: d.file }); if (!r.ok) toast('Impossible d\'ouvrir : ' + (r.error || d.file), 'err'); }
+  else if (a === 'folder') { if (!(await api.docShow(d.file))) toast('Fichier introuvable : ' + d.file, 'err'); }
+  else if (a === 'url') { const r = await api.openLink({ type: isUrl(d.url) ? 'web' : 'dossier', target: d.url }); if (!r.ok) toast('Impossible d\'ouvrir : ' + (r.error || d.url), 'err'); }
+  else if (a === 'send') openSendDocs([d]);
+  else if (a === 'quick') { const r = b.getBoundingClientRect(); openQuickSend([d], r.left, r.bottom + 4); }
+  else if (a === 'edit') editDoc(d);
+  else if (a === 'del') { if (await confirmBox(`Supprimer « ${U.esc(d.name)} » de la liste ?${/^%MTDATA%/i.test(d.file || '') ? '<br><br><small>La copie du fichier reste dans MesTaches-data\\Documents.</small>' : '<br><br><small>Le fichier lui-même n\'est pas supprimé.</small>'}`, 'Supprimer', true)) { D.docs = DOCS().filter((x) => x !== d); DSEL.delete(d.id); commit(); } }
+  else if (!e.target.closest('input,button')) editDoc(d);
+});
+$('#docs-list').addEventListener('dblclick', (e) => { const row = e.target.closest('.doc-row[data-id]'); if (row && !e.target.closest('button,input')) { const d = DOCS().find((x) => x.id === row.dataset.id); if (d && d.file) api.openLink({ type: 'fichier', target: d.file }); } });
+$('#docs-list').addEventListener('contextmenu', (e) => {
+  const row = e.target.closest('.doc-row[data-id]'); if (!row) return; e.preventDefault();
+  const d = DOCS().find((x) => x.id === row.dataset.id); if (d) openQuickSend([d], e.clientX, e.clientY, true);
+});
+// glisser-déposer : nouveaux documents, ou compléter un document existant
+$('#view-docs').addEventListener('dragover', (e) => { e.preventDefault(); $$('#view-docs .over').forEach((x) => x.classList.remove('over')); const t = e.target.closest('.doc-row[data-id], #doc-drop'); if (t) t.classList.add('over'); });
+$('#view-docs').addEventListener('dragleave', (e) => { if (!e.relatedTarget || !$('#view-docs').contains(e.relatedTarget)) $$('#view-docs .over').forEach((x) => x.classList.remove('over')); });
+$('#view-docs').addEventListener('drop', async (e) => {
+  e.preventDefault(); $$('#view-docs .over').forEach((x) => x.classList.remove('over'));
+  const row = e.target.closest('.doc-row[data-id]'); const target = row && DOCS().find((x) => x.id === row.dataset.id);
+  const files = [];
+  for (const f of e.dataTransfer.files) { const p = api.pathForFile(f); if (p) files.push(await linkFromPath(p)); }
+  const url = files.length ? '' : ((e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain') || '').split(/\r?\n/).map((s) => s.trim()).find((s) => isUrl(s)) || '');
+  const asDoc = async (r) => (r.type === 'web' ? { url: r.target } : { file: ds().copyToData && r.type !== 'dossier' ? await storeOrKeep(r.target) : r.target });
+  if (target) {
+    if (files[0]) Object.assign(target, await asDoc(files[0]));
+    else if (url) target.url = url; else return;
+    commit(); return toast(`« ${target.name} » complété`, 'ok');
+  }
+  const theme = DF.theme && DF.theme !== '__none' ? DF.theme : '';
+  const added = [];
+  for (const r of files) added.push({ id: 'doc-' + U.uid(), name: r.name || baseName(r.target), file: '', url: '', theme, description: '', createdAt: new Date().toISOString(), sent: [], ...(await asDoc(r)) });
+  if (url) { let name = url; try { name = new URL(normUrl(url)).hostname.replace(/^www\./, ''); } catch (_) { /* ignore */ } added.push({ id: 'doc-' + U.uid(), name, file: '', url: normUrl(url), theme, description: '', createdAt: new Date().toISOString(), sent: [] }); }
+  if (!added.length) return;
+  DOCS().push(...added); commit(); toast(`📑 ${added.length} document(s) ajouté(s)`, 'ok');
+  if (added.length === 1) editDoc(added[0]);
+});
+async function storeOrKeep(p) {
+  if (!p || /^%MTDATA%/i.test(p)) return p;
+  const r = await api.docStore(p);
+  if (!r.ok) { toast('Copie impossible (' + r.error + ') : le document d\'origine est utilisé', 'err'); return p; }
+  return r.path;
+}
+function editDoc(d0) {
+  const isNew = !d0;
+  const x = d0 ? { ...d0 } : { id: 'doc-' + U.uid(), name: '', file: '', url: '', theme: DF.theme && DF.theme !== '__none' ? DF.theme : '', description: '', createdAt: new Date().toISOString(), sent: [] };
+  openModal({
+    title: isNew ? 'Ajouter un document utile' : 'Modifier le document',
+    body: `
+      <label class="field"><span>Nom *</span><input type="text" id="d-name" value="${U.esc(x.name)}" placeholder="ex. Procédure qualité, Fiche de frais…"></label>
+      <div class="status-line" style="margin-top:-4px">Renseignez un <b>document</b>, un <b>lien</b>, ou les deux (par exemple le PDF et sa page SharePoint).</div>
+      <label class="field"><span>📄 Document (fichier)</span>
+        <div style="display:flex;gap:8px"><input type="text" id="d-file" value="${U.esc(x.file || '')}" style="flex:1" placeholder="C:\\…\\document.pdf  ou  \\\\serveur\\partage\\document.docx"><button class="btn" id="d-browse">Parcourir…</button></div></label>
+      <div style="margin:-4px 0 12px"><label class="chk"><input type="checkbox" id="d-copy" ${/^%MTDATA%/i.test(x.file || '') ? 'checked disabled' : ds().copyToData && isNew ? 'checked' : ''}> Copier le document dans les données de Mes Tâches</label><div class="status-line" style="margin:2px 0 0 26px">Copie dans MesTaches-data\\Documents : le document reste disponible même si l'original est déplacé ou supprimé.</div></div>
+      <label class="field"><span>🔗 Lien (adresse web, SharePoint, Teams, dossier réseau…)</span>
+        <div style="display:flex;gap:8px"><input type="text" id="d-url" value="${U.esc(x.url || '')}" style="flex:1" placeholder="https://…"><button class="btn" id="d-turl">Tester</button></div></label>
+      <div class="grid2"><label class="field"><span>Thème</span><select id="d-theme">${themeOptions(x.theme, true, '', true)}</select></label>
+        <div class="field"><span>Favori</span><label class="chk" style="height:36px"><input type="checkbox" id="d-fav" ${x.fav ? 'checked' : ''}> ★ Afficher en tête de liste</label></div></div>
+      <label class="field"><span>Description</span><textarea id="d-desc" rows="2" placeholder="Facultatif">${U.esc(x.description || '')}</textarea></label>
+      <div class="status-line" id="d-info"></div>`,
+    footer: `${isNew ? '' : '<button class="btn" id="d-send">✉ Envoyer…</button>'}<div class="spacer"></div><button class="btn" data-close>Annuler</button><button class="btn primary" id="d-ok">${isNew ? 'Ajouter' : 'Enregistrer'}</button>`,
+    onMount: (m) => {
+      const info = async () => {
+        const f = $('#d-file', m).value.trim();
+        if (!f) { $('#d-info', m).textContent = ''; return; }
+        const i = await api.docInfo(f);
+        $('#d-info', m).innerHTML = i.exists ? `✓ ${i.dir ? 'Dossier' : 'Fichier'} trouvé${i.dir ? '' : ' · ' + fmtSize(i.size)}${i.dir ? ' — un dossier ne peut pas être joint à un mail (utilisez plutôt « Lien »)' : ''}` : '⚠ Fichier introuvable à cet emplacement';
+      };
+      const setFile = async (p) => {
+        const r = await linkFromPath(p);
+        if (r.type === 'web') { $('#d-url', m).value = r.target; }
+        else { $('#d-file', m).value = r.target; if (!$('#d-name', m).value) $('#d-name', m).value = r.name.replace(/\.[a-z0-9]{1,5}$/i, ''); }
+        info();
+      };
+      $('#d-browse', m).onclick = async () => { const p = await api.pickPath('fichier'); if (p) setFile(p); };
+      $('#d-file', m).addEventListener('change', (e) => { const v = e.target.value.trim(); if (isShortcutPath(v)) setFile(v); else info(); });
+      $('#d-turl', m).onclick = async () => { const u = normUrl($('#d-url', m).value); if (!u) return; const r = await api.openLink({ type: isUrl(u) ? 'web' : 'dossier', target: u }); if (!r.ok) toast('Échec : ' + r.error, 'err'); };
+      m.addEventListener('dragover', (e) => e.preventDefault());
+      m.addEventListener('drop', async (e) => {
+        e.preventDefault(); const f = e.dataTransfer.files[0]; const p = f && api.pathForFile(f);
+        if (p) return setFile(p);
+        const u = (e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain') || '').split(/\r?\n/).find((s) => isUrl(s.trim()));
+        if (u) $('#d-url', m).value = u.trim();
+      });
+      info();
+      const read = async () => {
+        const y = { ...x, name: $('#d-name', m).value.trim(), file: $('#d-file', m).value.trim(), url: normUrl($('#d-url', m).value), theme: $('#d-theme', m).value, description: $('#d-desc', m).value.trim(), fav: $('#d-fav', m).checked };
+        if (!y.fav) delete y.fav;
+        if (!y.file && !y.url) { toast('Indiquez un document, un lien, ou les deux', 'err'); return null; }
+        if (!y.name) { try { y.name = y.file ? baseName(y.file).replace(/\.[a-z0-9]{1,5}$/i, '') : new URL(y.url).hostname.replace(/^www\./, ''); } catch (_) { y.name = y.url; } }
+        if (y.file && $('#d-copy', m).checked && !/^%MTDATA%/i.test(y.file)) y.file = await storeOrKeep(y.file);
+        return y;
+      };
+      const ok = async () => {
+        const y = await read(); if (!y) return null;
+        if (isNew) DOCS().push(y); else Object.assign(d0, y);
+        if (!y.fav && d0) delete d0.fav;
+        closeModal(); commit(); return isNew ? y : d0;
+      };
+      $('#d-ok', m).onclick = ok;
+      const sb = $('#d-send', m); if (sb) sb.onclick = async () => { const d = await ok(); if (d) openSendDocs([d]); };
+    }
+  });
+}
+
+// ---- transfert rapide : menu des favoris, groupes et derniers destinataires
+function openQuickSend(docs, x, y, full) {
+  const favs = CONTACTS().filter((c) => c.fav && c.email);
+  const groups = [...new Set(CONTACTS().map((c) => (c.group || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fr'));
+  const last = (ds().lastTo || []).filter(Boolean);
+  const d = docs[0];
+  ctx.innerHTML = `<div class="pop-title">${docs.length > 1 ? docs.length + ' documents' : U.esc(d.name)}</div>
+    ${full ? `${d.file ? '<button class="pop-item" data-q="open">📄 Ouvrir le document</button><button class="pop-item" data-q="folder">📂 Afficher dans l\'Explorateur</button>' : ''}${d.url ? '<button class="pop-item" data-q="url">🔗 Ouvrir le lien</button>' : ''}<button class="pop-item" data-q="edit">✎ Modifier…</button><div class="pop-sep"></div>` : ''}
+    <div class="pop-sec">⚡ Transfert rapide (${ds().method === 'mailto' ? 'messagerie par défaut' : ds().display ? 'ouvre le mail prêt à envoyer' : 'envoi immédiat'})</div>
+    ${last.length ? `<button class="pop-item" data-q="last">↺ Derniers destinataires <small class="muted">${U.esc(last.slice(0, 3).join(', '))}${last.length > 3 ? '…' : ''}</small></button>` : ''}
+    ${favs.map((c) => `<button class="pop-item" data-q="c:${c.id}">★ ${U.esc(c.name)} <small class="muted">${U.esc(c.email)}</small></button>`).join('')}
+    ${groups.map((g) => `<button class="pop-item" data-q="g:${U.esc(g)}">👥 Groupe ${U.esc(g)} <small class="muted">${CONTACTS().filter((c) => c.group === g && c.email).length} pers.</small></button>`).join('')}
+    ${!last.length && !favs.length && !groups.length ? '<div class="status-line" style="padding:2px 8px">Marquez des personnes ★ favorites ou classez-les en groupes dans Configuration → 📇 Carnet d\'adresses pour les retrouver ici.</div>' : ''}
+    <button class="pop-item" data-q="me">📤 Mail vide avec le document (choisir dans Outlook)</button>
+    <div class="pop-sep"></div>
+    <button class="pop-item" data-q="custom">✉ Personnaliser l'envoi…</button>`;
+  placeCtx(x, y);
+  ctx.onclick = async (e) => {
+    const b = e.target.closest('button[data-q]'); if (!b) return;
+    const q = b.dataset.q; hideCtx();
+    if (q === 'open') return api.openLink({ type: 'fichier', target: d.file });
+    if (q === 'folder') return api.docShow(d.file);
+    if (q === 'url') return api.openLink({ type: isUrl(d.url) ? 'web' : 'dossier', target: d.url });
+    if (q === 'edit') return editDoc(d);
+    if (q === 'custom') return openSendDocs(docs);
+    let to = [];
+    if (q === 'last') to = last;
+    else if (q.startsWith('c:')) to = [CONTACTS().find((c) => c.id === q.slice(2))].filter(Boolean).map((c) => c.email);
+    else if (q.startsWith('g:')) to = CONTACTS().filter((c) => c.group === q.slice(2) && c.email).map((c) => c.email);
+    const s = ds();
+    if (q === 'me') return doSend(docs, { to: [], cc: [], display: true, method: s.method });
+    return doSend(docs, { to, cc: [], display: s.display, method: s.method });
+  };
+}
+/** Texte du message à partir du modèle (Configuration → Envoi de documents). */
+function composeMail(docs, o, infos) {
+  const s = ds();
+  const names = docs.map((d) => d.name);
+  const files = docs.filter((d) => d.file);
+  const withAtt = o.attach && files.length;
+  const one = docs.length === 1;
+  const intro = withAtt
+    ? (one ? `Veuillez trouver ci-joint le document « ${names[0]} ».` : `Veuillez trouver ci-joint les documents suivants :\n${names.map((n) => '• ' + n).join('\n')}`)
+    : (one ? `Voici le document « ${names[0]} ».` : `Voici les documents suivants :\n${names.map((n) => '• ' + n).join('\n')}`);
+  const urls = o.insertLink ? docs.filter((d) => d.url) : [];
+  const liens = urls.length ? (urls.length === 1 && one ? `Lien : ${urls[0].url}\n\n` : 'Liens :\n' + urls.map((d) => `• ${d.name} : ${d.url}`).join('\n') + '\n\n') : '';
+  const paths = o.insertPath ? files.map((d) => ({ d, p: (infos[d.id] && infos[d.id].path) || d.file })) : [];
+  const chemins = paths.length ? (paths.length === 1 && one ? `Emplacement : ${paths[0].p}\n\n` : 'Emplacements :\n' + paths.map((x) => `• ${x.d.name} : ${x.p}`).join('\n') + '\n\n') : '';
+  const documents = one ? `le document « ${names[0]} »` : `les documents ${names.map((n) => '« ' + n + ' »').join(', ')}`;
+  const fill = (t) => String(t || '').replace(/\{nom\}/g, names.join(', ')).replace(/\{documents\}/g, documents).replace(/\{intro\}/g, intro).replace(/\{liens\}/g, liens).replace(/\{chemins\}/g, chemins).replace(/\{date\}/g, new Date().toLocaleDateString('fr-FR'));
+  let body = fill(s.body);
+  if (liens && !/\{liens\}/.test(s.body)) body += '\n\n' + liens.trim();
+  if (chemins && !/\{chemins\}/.test(s.body)) body += '\n\n' + chemins.trim();
+  return { subject: fill(s.subject), text: body.replace(/\n{3,}/g, '\n\n') };
+}
+async function doSend(docs, o) {
+  const s = ds();
+  const infos = {};
+  for (const d of docs) if (d.file) infos[d.id] = await api.docInfo(d.file);
+  const attachable = docs.filter((d) => d.file && infos[d.id] && infos[d.id].exists && !infos[d.id].dir);
+  const opts = { attach: o.attach ?? s.attach, insertLink: o.insertLink ?? s.insertLink, insertPath: o.insertPath ?? s.insertPath };
+  if (opts.attach && !attachable.length) opts.attach = false;
+  // sans pièce jointe possible ni lien, on insère au moins l'emplacement
+  if (!opts.attach && !opts.insertPath && !(opts.insertLink && docs.some((d) => d.url)) && docs.some((d) => d.file)) opts.insertPath = true;
+  const missing = docs.filter((d) => d.file && !(infos[d.id] && infos[d.id].exists));
+  if (opts.attach && missing.length) toast('Introuvable, non joint : ' + missing.map((d) => d.name).join(', '), 'err');
+  const mail = o.subject !== undefined ? { subject: o.subject, text: o.text } : composeMail(docs, opts, infos);
+  const r = await api.sendMail({ to: o.to, cc: o.cc, subject: mail.subject, text: mail.text, attachments: opts.attach ? attachable.map((d) => d.file) : [], display: o.display, method: o.method });
+  if (!r.ok) { toast('Envoi impossible : ' + r.error, 'err'); return false; }
+  const names = [...o.to, ...o.cc].map((a) => { const c = CONTACTS().find((x) => (x.email || '').toLowerCase() === String(a).toLowerCase()); return c ? c.name : a; });
+  if (r.method === 'outlook' && !r.sent) toast('✉ Mail prêt dans Outlook : vérifiez-le puis cliquez sur Envoyer', 'ok');
+  else if (r.method === 'outlook') toast(`✉ Mail envoyé à ${names.join(', ')}`, 'ok');
+  else toast(`✉ Message ouvert dans votre messagerie${r.manualAttach ? ' — joignez le fichier depuis le dossier qui vient de s\'ouvrir' : ''}${r.fallback ? ' (Outlook classique introuvable)' : ''}`, 'ok');
+  if (o.to.length || o.cc.length) {
+    s.lastTo = [...o.to, ...o.cc].slice(0, 20);
+    const at = new Date().toISOString();
+    for (const d of docs) { d.sent = (d.sent || []).concat({ at, to: names, method: r.method }).slice(-30); }
+  }
+  commit();
+  return true;
+}
+
+// ---- fenêtre d'envoi : destinataires (carnet, groupes, annuaire Outlook), message, options
+function openSendDocs(docs) {
+  const s = ds();
+  const R = { to: [], cc: [] };
+  let dirty = false, cq = '';
+  const infos = {};
+  const hasFile = docs.some((d) => d.file), hasUrl = docs.some((d) => d.url);
+  const opts = { attach: s.attach && hasFile, insertLink: s.insertLink && hasUrl, insertPath: s.insertPath && hasFile, display: s.display, method: s.method };
+  openModal({
+    title: '✉ Envoyer ' + (docs.length > 1 ? docs.length + ' documents' : '« ' + docs[0].name + ' »'),
+    wide: true,
+    body: `<div class="send-grid">
+      <div class="send-main">
+        <div class="field"><span>À</span><div class="rcpt" id="sd-to"></div></div>
+        <div class="field"><span>Cc</span><div class="rcpt" id="sd-cc"></div></div>
+        <div style="display:flex;gap:8px;margin-bottom:10px"><input type="text" id="sd-add" style="flex:1" placeholder="Saisir une adresse (ou « Nom <adresse> ») puis Entrée"><button class="btn small" id="sd-addcc" title="Ajouter l'adresse saisie en copie">+ Cc</button></div>
+        <label class="field"><span>Objet</span><input type="text" id="sd-subj"></label>
+        <label class="field"><span>Message</span><textarea id="sd-text" rows="9"></textarea></label>
+        <div class="sd-opts">
+          <label class="chk ${hasFile ? '' : 'dis'}"><input type="checkbox" data-o="attach" ${opts.attach ? 'checked' : ''} ${hasFile ? '' : 'disabled'}> 📎 Joindre le document</label>
+          <label class="chk ${hasUrl ? '' : 'dis'}"><input type="checkbox" data-o="insertLink" ${opts.insertLink ? 'checked' : ''} ${hasUrl ? '' : 'disabled'}> 🔗 Insérer le lien</label>
+          <label class="chk ${hasFile ? '' : 'dis'}"><input type="checkbox" data-o="insertPath" ${opts.insertPath ? 'checked' : ''} ${hasFile ? '' : 'disabled'}> 📂 Insérer l'emplacement du fichier</label>
+          <label class="chk"><input type="checkbox" data-o="display" ${opts.display ? 'checked' : ''}> 👁 Vérifier le mail dans Outlook avant l'envoi</label>
+          <label class="chk">Messagerie : <select data-o="method"><option value="outlook" ${opts.method !== 'mailto' ? 'selected' : ''}>Outlook (pièces jointes)</option><option value="mailto" ${opts.method === 'mailto' ? 'selected' : ''}>Messagerie par défaut (sans pièce jointe)</option></select></label>
+        </div>
+        <div class="sd-docs" id="sd-docs"></div>
+      </div>
+      <div class="send-side">
+        <div class="sd-head"><b>📇 Carnet d'adresses</b><button class="btn small" id="sd-ol" title="Fenêtre « Sélectionner des noms » d'Outlook : les personnes choisies sont ajoutées au carnet et aux destinataires">Annuaire Outlook…</button></div>
+        <input type="search" id="sd-q" placeholder="Rechercher une personne…">
+        <div class="sd-groups" id="sd-groups"></div>
+        <div class="sd-contacts" id="sd-contacts"></div>
+      </div></div>`,
+    footer: `<span class="status-line" id="sd-st" style="margin:0"></span><div class="spacer"></div><button class="btn" data-close>Annuler</button><button class="btn primary" id="sd-go"></button>`,
+    onMount: async (m) => {
+      const goLabel = () => { $('#sd-go', m).textContent = opts.method === 'mailto' ? '✉ Ouvrir dans ma messagerie' : opts.display ? '✉ Préparer dans Outlook' : '✉ Envoyer maintenant'; };
+      const recompose = () => { if (dirty) return; const c = composeMail(docs, opts, infos); $('#sd-subj', m).value = c.subject; $('#sd-text', m).value = c.text; };
+      const chip = (a, k) => { const c = CONTACTS().find((x) => (x.email || '').toLowerCase() === a.toLowerCase()); return `<span class="rc" data-k="${k}" data-a="${U.esc(a)}" title="${U.esc(a)} — clic : passer en ${k === 'to' ? 'Cc' : 'À'}">${U.esc(c ? c.name : a)}<button data-rm title="Retirer">✕</button></span>`; };
+      const drawR = () => {
+        $('#sd-to', m).innerHTML = R.to.map((a) => chip(a, 'to')).join('') || '<span class="muted">Choisissez dans le carnet à droite, ou saisissez une adresse</span>';
+        $('#sd-cc', m).innerHTML = R.cc.map((a) => chip(a, 'cc')).join('') || '<span class="muted">—</span>';
+        drawC();
+      };
+      const add = (a, k) => { a = String(a || '').trim(); if (!a) return; const low = a.toLowerCase(); R.to = R.to.filter((x) => x.toLowerCase() !== low); R.cc = R.cc.filter((x) => x.toLowerCase() !== low); R[k].push(a); };
+      const drawC = () => {
+        const groups = [...new Set(CONTACTS().map((c) => (c.group || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'fr'));
+        const last = (s.lastTo || []).filter(Boolean);
+        $('#sd-groups', m).innerHTML = (last.length ? `<button class="gchip" data-last title="${U.esc(last.join(', '))}">↺ Derniers</button>` : '') + groups.map((g) => `<button class="gchip" data-g="${U.esc(g)}" title="Ajouter tout le groupe">👥 ${U.esc(g)}</button>`).join('');
+        const q = U.norm(cq);
+        const list = CONTACTS().filter((c) => c.email && (!q || U.norm([c.name, c.email, c.title, c.dept, c.company, c.group].join(' ')).includes(q)))
+          .sort((a, b) => (b.fav ? 1 : 0) - (a.fav ? 1 : 0) || a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' }));
+        const inR = (c) => R.to.concat(R.cc).some((a) => a.toLowerCase() === c.email.toLowerCase());
+        $('#sd-contacts', m).innerHTML = list.map((c) => `<div class="sc ${inR(c) ? 'on' : ''}" data-id="${c.id}"><div class="scn"><b>${c.fav ? '★ ' : ''}${U.esc(c.name)}</b><small>${U.esc([c.email, c.title || c.dept, c.group].filter(Boolean).join(' · '))}</small></div><button class="btn small" data-to>À</button><button class="btn small" data-cc>Cc</button></div>`).join('')
+          || `<div class="status-line">${CONTACTS().length ? 'Aucune personne ne correspond.' : 'Carnet vide. Cliquez sur « Annuaire Outlook… » ou ajoutez des personnes dans Configuration → 📇 Carnet d\'adresses.'}</div>`;
+      };
+      $('#sd-to', m).parentElement.parentElement.addEventListener('click', (e) => {
+        const rc = e.target.closest('.rc'); if (!rc) return;
+        const a = rc.dataset.a, k = rc.dataset.k;
+        if (e.target.closest('[data-rm]')) R[k] = R[k].filter((x) => x !== a); else add(a, k === 'to' ? 'cc' : 'to');
+        drawR();
+      });
+      $('.send-side', m).addEventListener('click', async (e) => {
+        const g = e.target.closest('[data-g]'); if (g) { CONTACTS().filter((c) => c.group === g.dataset.g && c.email).forEach((c) => add(c.email, 'to')); return drawR(); }
+        if (e.target.closest('[data-last]')) { (s.lastTo || []).forEach((a) => add(a, 'to')); return drawR(); }
+        if (e.target.id === 'sd-ol') { const l = await pickFromOutlook(); l.forEach((c) => c.email && add(c.email, 'to')); return drawR(); }
+        const sc = e.target.closest('.sc'); if (!sc) return;
+        const c = CONTACTS().find((x) => x.id === sc.dataset.id); if (!c) return;
+        if (e.target.closest('[data-cc]')) add(c.email, 'cc');
+        else if (e.target.closest('[data-to]') || !R.to.concat(R.cc).some((a) => a.toLowerCase() === c.email.toLowerCase())) add(c.email, 'to');
+        else { R.to = R.to.filter((a) => a.toLowerCase() !== c.email.toLowerCase()); R.cc = R.cc.filter((a) => a.toLowerCase() !== c.email.toLowerCase()); }
+        drawR();
+      });
+      $('#sd-q', m).oninput = (e) => { cq = e.target.value; drawC(); };
+      const addTyped = (k) => {
+        const v = $('#sd-add', m).value; const l = parseAddresses(v);
+        if (!l.length) { if (v.trim()) toast('Adresse e-mail non valide', 'err'); return; }
+        l.forEach((c) => add(c.email, k));
+        const unknown = l.filter((c) => !CONTACTS().some((x) => (x.email || '').toLowerCase() === c.email.toLowerCase()));
+        if (unknown.length) { upsertContacts(unknown, 'manuel'); save(); toast(`${unknown.length} adresse(s) ajoutée(s) au carnet`, 'ok'); }
+        $('#sd-add', m).value = ''; drawR();
+      };
+      $('#sd-add', m).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addTyped('to'); } });
+      $('#sd-addcc', m).onclick = () => addTyped('cc');
+      $('#sd-text', m).addEventListener('input', () => { dirty = true; });
+      $('#sd-subj', m).addEventListener('input', () => { dirty = true; });
+      $('.sd-opts', m).addEventListener('change', (e) => {
+        const k = e.target.dataset.o; if (!k) return;
+        opts[k] = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
+        if (k === 'method' && opts.method === 'mailto' && opts.attach) toast('La messagerie par défaut ne peut pas joindre de fichier : le dossier du document sera ouvert pour que vous le glissiez dans le mail');
+        goLabel(); recompose();
+      });
+      $('#sd-go', m).onclick = async () => {
+        if ($('#sd-add', m).value.trim()) addTyped('to');
+        if (!R.to.length && !R.cc.length && !(opts.display && opts.method !== 'mailto')) return toast('Ajoutez au moins un destinataire', 'err');
+        $('#sd-go', m).disabled = true; $('#sd-st', m).textContent = opts.method === 'mailto' ? '' : 'Préparation du mail dans Outlook…';
+        const ok = await doSend(docs, { to: R.to, cc: R.cc, subject: $('#sd-subj', m).value, text: $('#sd-text', m).value, attach: opts.attach, insertLink: opts.insertLink, insertPath: opts.insertPath, display: opts.display, method: opts.method });
+        if (ok) closeModal(); else { $('#sd-go', m).disabled = false; $('#sd-st', m).textContent = ''; }
+      };
+      goLabel(); drawR(); recompose();
+      for (const d of docs) if (d.file) infos[d.id] = await api.docInfo(d.file);
+      const total = docs.reduce((n, d) => n + ((infos[d.id] && infos[d.id].size) || 0), 0);
+      $('#sd-docs', m).innerHTML = docs.map((d) => { const i = infos[d.id]; return `<div>${docIcon(d)} <b>${U.esc(d.name)}</b> ${d.file ? (i && i.exists ? (i.dir ? '<span class="warn-t">dossier : non joignable</span>' : '<span class="muted">' + fmtSize(i.size) + '</span>') : '<span class="warn-t">fichier introuvable</span>') : ''}${d.url ? ' <span class="muted">· lien</span>' : ''}</div>`; }).join('')
+        + (total > 20 * 1048576 ? `<div class="warn-t">⚠ ${fmtSize(total)} : trop lourd pour la plupart des messageries. Préférez « Insérer le lien » ou « l'emplacement du fichier ».</div>` : '');
+      recompose();
+    }
+  });
+}
+
 // ============================================================ Ma journée
 function renderMyDay() {
   const today = TODAY();
@@ -2214,6 +2608,7 @@ function nextNonWorking() {
 }
 function renderConfig() {
   const s = D.settings;
+  ds();
   s.team = s.team || [];
   s.subtasks = { autoProgress: true, autoComplete: true, ...(s.subtasks || {}) };
   const HDEF = ['#0ea5e9', '#8b5cf6', '#d946ef', '#f43f5e'];
@@ -2375,6 +2770,28 @@ function renderConfig() {
     <div class="frow"><label>Priorité de la note</label><select data-k="noteAssoc.priority" data-num>${PRIO.map((p) => `<option value="${p.v}" ${+s.noteAssoc.priority === p.v ? 'selected' : ''}>${p.l}</option>`).join('')}</select></div>
   </div>
 
+  <div class="card cfg-wide" id="cf-contacts">
+    <h2>📇 Carnet d'adresses</h2><p class="hint">Les personnes à qui envoyer des documents (page 📑 Documents utiles). Ajoutez-les depuis l'<b>annuaire Outlook</b> de l'entreprise, à la main ou en collant une liste d'adresses. ★ = favori, proposé dans le <i>transfert rapide</i> ; le <b>groupe</b> permet d'envoyer à plusieurs personnes en un clic.</p>
+    <div class="btns" style="margin-top:0"><button class="btn small primary" id="cf-ctol">📇 Choisir dans l'annuaire Outlook…</button>
+      <input type="search" id="cf-ctq" placeholder="Nom ou adresse à chercher dans Outlook" style="width:250px"><button class="btn small" id="cf-ctsearch">🔍 Rechercher</button>
+      <button class="btn small" id="cf-ctadd">＋ Ajouter à la main</button><button class="btn small" id="cf-ctpaste" title="Collez des adresses : Nom &lt;adresse&gt;; adresse; …">📋 Coller des adresses…</button><button class="btn small" id="cf-ctteam" title="Membres de l'équipe et de la hiérarchie qui ont une adresse e-mail">👥 Importer l'équipe et la hiérarchie</button></div>
+    <div id="cf-ctres"></div>
+    ${CONTACTS().length > 8 ? `<div class="frow" style="margin:8px 0 4px"><input type="search" id="cf-ctfilter" placeholder="Filtrer le carnet (${CONTACTS().length} personnes)…" value="${U.esc(CT_FILTER)}" style="width:300px"></div>` : ''}
+    <div class="team-ed" id="cf-ctlist">${contactRowsHTML()}</div>
+    <datalist id="ct-groups">${[...new Set(CONTACTS().map((c) => c.group).filter(Boolean))].map((g) => `<option value="${U.esc(g)}">`).join('')}</datalist>
+  </div>
+
+  <div class="card cfg-wide" id="cf-docmail">
+    <h2>✉ Envoi de documents</h2><p class="hint">Réglages par défaut de l'envoi par mail depuis 📑 Documents utiles (modifiables à chaque envoi).</p>
+    <div class="frow"><label>Messagerie</label><select data-k="docs.method"><option value="outlook" ${ds().method !== 'mailto' ? 'selected' : ''}>Outlook classique (pièces jointes, signature)</option><option value="mailto" ${ds().method === 'mailto' ? 'selected' : ''}>Messagerie par défaut — nouvel Outlook, Thunderbird… (sans pièce jointe)</option></select></div>
+    <div class="frow">${cb('docs.display', 'Afficher le mail dans Outlook avant l\'envoi (décocher = envoi immédiat lors d\'un transfert rapide)')}</div>
+    <div class="frow">${cb('docs.attach', 'Joindre le document')} ${cb('docs.insertLink', 'Insérer le lien')} ${cb('docs.insertPath', 'Insérer l\'emplacement du fichier')}</div>
+    <div class="frow">${cb('docs.copyToData', 'Copier par défaut les nouveaux documents dans MesTaches-data\\Documents')}</div>
+    <div class="frow"><label>Objet</label><input type="text" class="wide" data-k="docs.subject" value="${U.esc(ds().subject)}"></div>
+    <div class="frow" style="align-items:flex-start"><label>Message</label><textarea data-k="docs.body" rows="6" class="wide">${U.esc(ds().body)}</textarea></div>
+    <div class="status-line">Variables : <code>{nom}</code> nom(s) du document · <code>{intro}</code> phrase d'introduction (« Veuillez trouver ci-joint… ») · <code>{documents}</code> · <code>{liens}</code> · <code>{chemins}</code> emplacement des fichiers · <code>{date}</code>. Votre signature Outlook est ajoutée automatiquement. <button class="btn small" id="cf-docreset">Modèle par défaut</button></div>
+  </div>
+
   <div class="card">
     <h2>🏷 Thèmes de classement</h2><p class="hint">Utilisés pour classer les liens utiles et les tâches.</p>
     <div id="cf-themes">${s.themes.map((t) => `<div class="theme-row" data-tid="${t.id}"><input type="color" value="${t.color}" data-tf="color"><input type="text" value="${U.esc(t.name)}" data-tf="name"><small>${D.links.filter((l) => l.theme === t.id).length} lien(s) · ${D.tasks.filter((x) => x.theme === t.id && !x.archived).length} tâche(s)</small><button class="icon-btn" data-tup title="Monter">↑</button><button class="icon-btn" data-tdel title="Supprimer">🗑</button></div>`).join('')}</div>
@@ -2385,7 +2802,94 @@ function renderConfig() {
     <h2>💾 Données</h2><p class="hint">Application portable : toutes les données sont enregistrées dans le dossier <b>MesTaches-data</b> à côté du programme (sauvegarde automatique quotidienne, 14 jours conservés).</p>
     <div class="status-line" style="word-break:break-all">${U.esc(INFO.dataDir || '')}</div>
     <div class="btns"><button class="btn" id="cf-opendir">Ouvrir le dossier</button><button class="btn" id="cf-bexp">Exporter une sauvegarde</button><button class="btn" id="cf-bimp">Restaurer une sauvegarde</button></div>
-  </div>`;
+  </div>`;  applyCfgTab();
+}
+
+
+// ---- Configuration : carnet d'adresses
+let CT_FILTER = '';
+function contactRowsHTML() {
+  const q = U.norm(CT_FILTER);
+  const list = CONTACTS().filter((c) => !q || U.norm([c.name, c.email, c.title, c.dept, c.company, c.group].join(' ')).includes(q));
+  if (!CONTACTS().length) return '<div class="status-line">Carnet vide. Utilisez « Choisir dans l\'annuaire Outlook… » pour ajouter vos collègues en quelques clics.</div>';
+  return '<div class="ct-row head"><span>★</span><span>Nom</span><span>E-mail</span><span>Fonction</span><span>Service / société</span><span>Groupe</span><span>Source</span><span></span></div>'
+    + list.map((c) => `<div class="ct-row" data-cid="${c.id}">
+      <button class="icon-btn star-btn ${c.fav ? 'on' : ''}" data-ctfav title="Favori (transfert rapide)">${c.fav ? '★' : '☆'}</button>
+      <input type="text" data-cf="name" value="${U.esc(c.name)}" placeholder="Prénom Nom">
+      <input type="text" data-cf="email" value="${U.esc(c.email)}" placeholder="prenom.nom@…" class="${c.email && !validEmail(c.email) ? 'bad' : ''}">
+      <input type="text" data-cf="title" value="${U.esc(c.title || '')}" placeholder="—">
+      <input type="text" data-cf="dept" value="${U.esc([c.dept, c.company].filter(Boolean).join(' · '))}" placeholder="—">
+      <input type="text" data-cf="group" value="${U.esc(c.group || '')}" placeholder="ex. Qualité" list="ct-groups">
+      <small title="${c.source === 'outlook' ? 'Annuaire Outlook' : c.source === 'equipe' ? 'Équipe / hiérarchie' : 'Saisie manuelle'}">${c.list ? '👥 liste' : c.source === 'outlook' ? '📇 Outlook' : c.source === 'equipe' ? '👥 Équipe' : '✎ Manuel'}</small>
+      <button class="icon-btn" data-ctrm title="Retirer du carnet">🗑</button></div>`).join('')
+    + (q && !list.length ? '<div class="status-line">Aucune personne ne correspond.</div>' : '');
+}
+function refreshContacts() { const l = $('#cf-ctlist'); if (l) l.innerHTML = contactRowsHTML(); }
+$('#cfg').addEventListener('input', (e) => { if (e.target.id === 'cf-ctfilter') { CT_FILTER = e.target.value; refreshContacts(); } });
+$('#cfg').addEventListener('change', (e) => {
+  const el = e.target; const row = el.closest('.ct-row[data-cid]'); if (!row || !el.dataset.cf) return;
+  const c = CONTACTS().find((x) => x.id === row.dataset.cid); if (!c) return;
+  const v = el.value.trim();
+  if (el.dataset.cf === 'dept') { c.dept = v; c.company = ''; } else c[el.dataset.cf] = v;
+  if (el.dataset.cf === 'email') el.classList.toggle('bad', !!v && !validEmail(v));
+  save();
+  if (el.dataset.cf === 'group') { const dl = $('#ct-groups'); if (dl) dl.innerHTML = [...new Set(CONTACTS().map((x) => x.group).filter(Boolean))].map((g) => `<option value="${U.esc(g)}">`).join(''); }
+});
+$('#cfg').addEventListener('keydown', (e) => { if (e.target.id === 'cf-ctq' && e.key === 'Enter') { e.preventDefault(); $('#cf-ctsearch').click(); } });
+$('#cfg').addEventListener('click', async (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  const row = b.closest('.ct-row[data-cid]');
+  const c = row && CONTACTS().find((x) => x.id === row.dataset.cid);
+  if (b.dataset.ctfav !== undefined && c) { c.fav = !c.fav; save(); return refreshContacts(); }
+  if (b.dataset.ctrm !== undefined && c) { D.contacts = CONTACTS().filter((x) => x !== c); save(); return refreshContacts(); }
+  if (b.dataset.ctres !== undefined) {
+    const r = CT_RES[+b.dataset.ctres]; if (!r) return;
+    const res = upsertContacts([r], 'outlook'); save(); b.disabled = true; b.textContent = res.added ? '✓ Ajouté' : '✓ Déjà présent'; return refreshContacts();
+  }
+  if (b.id === 'cf-ctol') { const l = await pickFromOutlook(); if (l.length) renderConfig(); return; }
+  if (b.id === 'cf-ctsearch') {
+    const q = ($('#cf-ctq').value || '').trim(); if (!q) return toast('Tapez un nom ou une adresse', 'err');
+    $('#cf-ctres').innerHTML = '<div class="status-line">Recherche dans Outlook…</div>';
+    const r = await api.searchContacts(q);
+    if (!r.ok) { $('#cf-ctres').innerHTML = ''; return toast('Recherche Outlook impossible : ' + r.error, 'err'); }
+    CT_RES = r.items.filter((x) => x.email);
+    $('#cf-ctres').innerHTML = CT_RES.length ? '<div class="ct-res">' + CT_RES.map((x, i) => `<div><b>${U.esc(x.name)}</b> <span class="muted">${U.esc([x.email, x.title, x.dept].filter(Boolean).join(' · '))}</span><button class="btn small" data-ctres="${i}" ${CONTACTS().some((y) => (y.email || '').toLowerCase() === x.email.toLowerCase()) ? 'disabled>✓ Déjà présent' : '>＋ Ajouter'}</button></div>`).join('') + '</div>'
+      : `<div class="status-line">Aucun résultat unique pour « ${U.esc(q)} ». Essayez le nom complet, l'adresse e-mail, ou « Choisir dans l'annuaire Outlook… » pour parcourir tout l'annuaire.</div>`;
+    return;
+  }
+  if (b.id === 'cf-ctadd') { CONTACTS().push({ id: 'ct-' + U.uid(), name: '', email: '', title: '', dept: '', company: '', phone: '', group: '', fav: false, source: 'manuel' }); save(); CT_FILTER = ''; renderConfig(); setTimeout(() => { const ins = $$('#cf-ctlist [data-cf="name"]'); if (ins.length) ins[ins.length - 1].focus(); }, 30); return; }
+  if (b.id === 'cf-ctpaste') {
+    const txt = await promptBox('Coller des adresses (séparées par ; , ou retour à la ligne)', 'Marie Dupont <marie.dupont@exemple.fr>; paul.martin@exemple.fr', '');
+    if (!txt) return;
+    const l = parseAddresses(txt); if (!l.length) return toast('Aucune adresse e-mail reconnue', 'err');
+    const r = upsertContacts(l, 'manuel'); save(); renderConfig(); return toast(`${r.added} personne(s) ajoutée(s)${r.updated ? `, ${r.updated} déjà présente(s)` : ''}`, 'ok');
+  }
+  if (b.id === 'cf-ctteam') {
+    const ppl = [...(D.settings.team || []).filter((m) => m.active !== false), ...(D.settings.hierarchy || []).filter((h) => h.name)].filter((m) => validEmail(m.email));
+    if (!ppl.length) return toast('Aucun membre de l\'équipe ou de la hiérarchie n\'a d\'adresse e-mail renseignée', 'err');
+    const r = upsertContacts(ppl.map((m) => ({ name: m.name, email: m.email, title: m.role || '', group: m.level ? 'Hiérarchie' : 'Équipe' })), 'equipe'); save(); renderConfig();
+    return toast(`${r.added} personne(s) ajoutée(s)${r.updated ? `, ${r.updated} déjà présente(s)` : ''}`, 'ok');
+  }
+  if (b.id === 'cf-docreset') { const d = ds(); d.subject = DOC_DEF.subject; d.body = DOC_DEF.body; save(); renderConfig(); }
+});
+let CT_RES = [];
+// ---- Configuration : onglets
+const CFG_TABS = [['tout', 'Tout'], ['general', '⚙ Général'], ['rappels', '🔔 Rappels & calendrier'], ['outlook', '📅 Outlook & Excel'], ['equipe', '👥 Équipe'], ['carnet', '📇 Carnet d\'adresses'], ['donnees', '🏷 Thèmes & données']];
+const CFG_TAB_OF = [[/Général|Ajout rapide|Modèles/, 'general'], [/Échéances|non travaillés/, 'rappels'], [/Excel|Outlook/, 'outlook'], [/Équipe|Hiérarchie/, 'equipe'], [/Carnet|Envoi de documents/, 'carnet'], [/Thèmes|Données/, 'donnees']];
+let CFG_TAB = 'tout';
+function applyCfgTab() {
+  let bar = $('#cfg-tabs');
+  if (!bar) { bar = document.createElement('div'); bar.id = 'cfg-tabs'; bar.className = 'cfg-tabs'; $('#cfg').before(bar); bar.addEventListener('click', (e) => { const t = e.target.closest('[data-ct]'); if (t) { CFG_TAB = t.dataset.ct; applyCfgTab(); $('#view-config').scrollTop = 0; } }); }
+  bar.innerHTML = CFG_TABS.map(([k, l]) => `<button class="${CFG_TAB === k ? 'on' : ''}" data-ct="${k}">${l}</button>`).join('');
+  $$('#cfg > .card').forEach((c) => {
+    if (!c.dataset.tab) { const h = ($('h2', c) || {}).textContent || ''; c.dataset.tab = (CFG_TAB_OF.find(([re]) => re.test(h)) || [0, 'general'])[1]; }
+    c.hidden = CFG_TAB !== 'tout' && c.dataset.tab !== CFG_TAB;
+  });
+}
+/** Ouvre la Configuration sur la carte demandée (et son onglet). */
+function cfgGoto(id) {
+  setView('config');
+  setTimeout(() => { const c = $('#' + id); if (!c) return; if (c.hidden) { CFG_TAB = c.dataset.tab; applyCfgTab(); } c.scrollIntoView(); }, 80);
 }
 
 $('#cfg').addEventListener('change', (e) => {
@@ -2478,6 +2982,7 @@ $('#cfg').addEventListener('click', async (e) => {
     if (!(await confirmBox(`Supprimer le thème « ${U.esc(t.name)} » ?${used ? `<br><br>${used} élément(s) passeront « sans thème ».` : ''}`, 'Supprimer', true))) return;
     D.settings.themes = D.settings.themes.filter((x) => x.id !== id);
     D.links.forEach((l) => { if (l.theme === id) l.theme = ''; });
+    (D.docs || []).forEach((d) => { if (d.theme === id) d.theme = ''; });
     D.tasks.forEach((x) => { if (x.theme === id) x.theme = ''; });
     return commit();
   }
@@ -2513,7 +3018,7 @@ $('#cfg').addEventListener('click', async (e) => {
     case 'cf-push': { await save(true); toast('Envoi des échéances vers Outlook…'); const r = await api.pushOutlook(); toast(r.ok ? `${r.changed} échéance(s) mise(s) à jour dans Outlook` : 'Outlook : ' + r.error, r.ok ? 'ok' : 'err'); renderConfig(); break; }
     case 'cf-ics': await save(true); api.exportICS(); break;
     case 'cf-addtheme': D.settings.themes.push({ id: 'th-' + U.uid(), name: 'Nouveau thème', color: PALETTE[D.settings.themes.length % PALETTE.length] }); commit(); setTimeout(() => { const ins = $$('#cf-themes input[type="text"]'); ins[ins.length - 1].select(); }, 20); break;
-    case 'cf-test': await api.save({ tasks: D.tasks, links: D.links, settings: D.settings }); api.testReminder(); break;
+    case 'cf-test': await api.save({ tasks: D.tasks, links: D.links, docs: D.docs, contacts: D.contacts, settings: D.settings }); api.testReminder(); break;
     case 'cf-check': api.checkReminders(); break;
     case 'cf-import': importExcel(); break;
     case 'cf-template': api.saveTemplate(); break;

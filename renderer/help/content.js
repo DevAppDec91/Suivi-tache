@@ -70,6 +70,7 @@
 <tr><td>📅 Calendrier</td><td>Vue mois. → [[calendrier|Calendrier]]</td></tr>
 <tr><td>▤ Planning (Gantt)</td><td>Diagramme de Gantt. → [[gantt|Planning]]</td></tr>
 <tr><td>🔗 Liens utiles</td><td>Raccourcis vers dossiers, applis, sites. → [[liens|Liens utiles]]</td></tr>
+<tr><td>📑 Documents utiles</td><td>Documents et liens à consulter ou envoyer par mail. → [[documents|Documents utiles]]</td></tr>
 <tr><td>📊 Statistiques</td><td>Indicateurs et graphiques. → [[statistiques|Statistiques]]</td></tr>
 <tr><td>🗄 Archives</td><td>Tâches archivées. → [[archives|Archives]]</td></tr>
 <tr><td>⚙ Configuration</td><td>Tous les réglages. → [[configuration|Configuration]]</td></tr>
@@ -404,6 +405,44 @@
 <p><b>Clic droit</b> sur un lien : ouvrir, modifier, <b>renommer</b> (intitulé affiché), changer l'<b>icône</b> (n'importe quel emoji), <b>afficher ou non son chemin</b>, <b>masquer le lien</b>, copier son adresse. Ces options existent aussi dans la fiche du lien (✎).</p>
 <p class="tip">Un lien ou un encart masqué n'est pas supprimé. Un rappel « 👁 … masqué(s) — afficher » apparaît sous les encarts ; cochez <i>Afficher les liens et encarts masqués</i> dans ⚙ Affichage pour les voir (en grisé) et les réafficher.</p>`);
 
+  page('documents', '📑 Documents utiles', null, ['documents', 'document', 'fichier', 'pdf', 'envoyer', 'envoi', 'mail', 'courriel', 'transfert', 'transfert rapide', 'pièce jointe', 'lien', 'sharepoint', 'destinataires', 'favoris', 'groupe'], `
+<p>Rassemblez les documents que vous consultez ou transmettez souvent (procédures, formulaires, modèles…) et envoyez-les par mail en deux clics.</p>
+<h2>Ajouter un document</h2>
+<p>Bouton <b>＋ Ajouter un document</b>. Chaque document peut avoir :</p>
+<ul><li>un <b>📄 fichier</b> (sur votre PC ou un partage réseau) — bouton <i>Parcourir…</i> ou glisser-déposer ; un raccourci est remplacé par sa cible ;</li>
+<li>un <b>🔗 lien</b> (page intranet, SharePoint, Teams, dossier réseau…) ;</li>
+<li>ou <b>les deux</b> : par exemple le PDF et sa page SharePoint.</li></ul>
+<p>Option <b>Copier le document dans les données de Mes Tâches</b> : une copie est rangée dans <code>MesTaches-data\\Documents</code> ; elle reste disponible même si l'original est déplacé, et voyage avec l'application portable. Ajoutez aussi un thème, une description et ★ favori (en tête de liste).</p>
+<p><b>Glisser-déposer</b> : déposez des fichiers ou une adresse web dans la liste pour créer des documents ; déposés <b>sur</b> un document existant, ils complètent son fichier ou son lien.</p>
+<h2>Envoyer par mail</h2>
+<p>Bouton <b>✉ Envoyer</b> d'un document (ou cochez plusieurs documents puis <b>✉ Envoyer la sélection</b>) :</p>
+<ul><li><b>Destinataires</b> : cliquez sur les personnes du [[carnet|carnet d'adresses]] (À ou Cc), sur un <b>groupe</b> pour l'ajouter en entier, sur <i>↺ Derniers</i>, ou tapez une adresse puis Entrée (elle est ajoutée au carnet). <i>Annuaire Outlook…</i> ouvre l'annuaire de l'entreprise. Cliquez sur un destinataire pour le passer de À à Cc.</li>
+<li><b>Objet et message</b> pré-remplis d'après le modèle (modifiables).</li>
+<li><b>Options</b> : 📎 joindre le document, 🔗 insérer le lien, 📂 insérer l'emplacement du fichier (pratique pour un fichier lourd sur un partage réseau), 👁 vérifier le mail dans Outlook avant l'envoi.</li></ul>
+<p>Avec Outlook classique, le mail est créé avec la pièce jointe et <b>votre signature</b> ; il s'affiche pour que vous le vérifiiez et cliquiez sur Envoyer (ou part directement si la case 👁 est décochée).</p>
+<h2>⚡ Transfert rapide</h2>
+<p>La flèche <b>▾</b> à côté de ✉ Envoyer (ou un clic droit sur le document) propose en un clic : <i>Derniers destinataires</i>, vos <b>★ favoris</b> et vos <b>groupes</b> du carnet, ou un mail vide contenant le document. Le message est rédigé automatiquement avec le modèle.</p>
+<p>La colonne <b>Dernier envoi</b> rappelle à qui et quand le document a été envoyé (survolez-la pour l'historique).</p>
+<p class="warn">Sans Outlook classique (nouvel Outlook, autre messagerie), choisissez <i>Messagerie par défaut</i> : le message s'ouvre avec l'objet, le texte et les liens, mais <b>sans pièce jointe</b> — le dossier du fichier s'ouvre pour que vous le glissiez dans le mail. Au-delà d'environ 20 Mo, préférez le lien ou l'emplacement du fichier.</p>
+<p>Réglages par défaut et modèle du message : [[carnet|Configuration → 📇 Carnet d'adresses]].</p>`);
+
+  page('carnet', '📇 Carnet d\'adresses', 'reglages', ['carnet', 'adresses', 'carnet d\'adresses', 'contacts', 'annuaire', 'annuaire outlook', 'gal', 'carnet global', 'e-mail', 'groupe', 'favori', 'modèle de mail', 'signature'], `
+<p>Configuration → onglet <b>📇 Carnet d'adresses</b>. Les personnes du carnet sont proposées lors de l'[[documents|envoi de documents]].</p>
+<h2>Ajouter des personnes</h2>
+<table><tr><th>Bouton</th><th>Effet</th></tr>
+<tr><td>📇 Choisir dans l'annuaire Outlook…</td><td>Ouvre la fenêtre <b>« Sélectionner des noms »</b> d'Outlook sur l'annuaire de l'entreprise : sélectionnez une ou plusieurs personnes (ou listes de diffusion), cliquez sur <i>Ajouter -&gt;</i> puis OK. Nom, adresse, fonction, service et société sont repris.</td></tr>
+<tr><td>🔍 Rechercher</td><td>Cherche un nom ou une adresse dans Outlook (annuaire et dossier Contacts) puis <i>＋ Ajouter</i>.</td></tr>
+<tr><td>＋ Ajouter à la main</td><td>Ligne vide à compléter.</td></tr>
+<tr><td>📋 Coller des adresses…</td><td>Collez par exemple <code>Marie Dupont &lt;marie.dupont@exemple.fr&gt;; paul.martin@exemple.fr</code> (copié depuis un mail).</td></tr>
+<tr><td>👥 Importer l'équipe et la hiérarchie</td><td>Reprend les membres de l'[[equipe|équipe]] et de la hiérarchie qui ont une adresse e-mail.</td></tr></table>
+<p>Les doublons sont évités (même adresse e-mail). Si la fenêtre d'Outlook n'apparaît pas, regardez dans la barre des tâches : elle peut s'ouvrir derrière Mes Tâches.</p>
+<h2>Organiser</h2>
+<ul><li><b>☆ / ★</b> : favori, proposé dans le transfert rapide.</li>
+<li><b>Groupe</b> (ex. Qualité, Direction, Fournisseurs) : envoi à tout le groupe en un clic.</li>
+<li>Tous les champs sont modifiables directement ; 🗑 retire la personne du carnet (rien n'est modifié dans Outlook).</li></ul>
+<h2>✉ Envoi de documents</h2>
+<p>Dans le même onglet : messagerie utilisée (Outlook classique ou messagerie par défaut), vérification avant envoi, options cochées par défaut, copie des nouveaux documents, et <b>modèle</b> de l'objet et du message. Variables : <code>{nom}</code>, <code>{intro}</code> (« Veuillez trouver ci-joint… » ou « Voici… » selon qu'un fichier est joint), <code>{documents}</code>, <code>{liens}</code>, <code>{chemins}</code>, <code>{date}</code>.</p>`);
+
   // =====================================================================
   page('integrations', 'Outlook et Excel', null, ['intégrations'], '');
   page('outlook', '📅 Outlook', 'integrations', ['outlook', 'réunions', 'calendrier outlook', 'synchronisation', 'ics', 'nouvel outlook', 'outlook web', 'mails signalés', 'drapeau', 'flag', 'envoyer les échéances', 'agenda'], `
@@ -437,13 +476,15 @@
 
   // =====================================================================
   page('reglages', 'Réglages', null, ['réglages', 'paramètres'], '');
-  page('configuration', '⚙ Configuration', 'reglages', ['configuration', 'paramètres', 'réglages', 'options', 'thèmes', 'apparence', 'démarrage automatique', 'modèles', 'filtres enregistrés'], `
+  page('configuration', '⚙ Configuration', 'reglages', ['configuration', 'paramètres', 'réglages', 'options', 'onglets', 'thèmes', 'apparence', 'démarrage automatique', 'modèles', 'filtres enregistrés'], `
+<p>Les réglages sont rangés en <b>onglets</b> (Général, Rappels &amp; calendrier, Outlook &amp; Excel, Équipe, Carnet d'adresses, Thèmes &amp; données) ; l'onglet <i>Tout</i> affiche tout sur une seule page.</p>
 <table><tr><th>Rubrique</th><th>Contenu</th></tr>
 <tr><td>⚙ Général</td><td>Lancement avec Windows, démarrage réduit, comportement de la croix (zone de notification), [[widget|widget]], apparence sombre/claire, durée du Gantt, archivage automatique.</td></tr>
 <tr><td>🔔 Échéances &amp; rappels</td><td>Voir [[rappels|Rappels]].</td></tr>
 <tr><td>📊 Import Excel</td><td>Voir [[excel|Import et export Excel]].</td></tr>
 <tr><td>📅 Calendrier Outlook</td><td>Voir [[outlook|Outlook]].</td></tr>
 <tr><td>👥 Équipe</td><td>Membres (nom, initiales, couleur, fonction, e-mail, « Moi », actif) et réglages des sous-tâches. Voir [[equipe|Travail en équipe]].</td></tr>
+<tr><td>📇 Carnet d'adresses · ✉ Envoi de documents</td><td>Personnes à qui envoyer des documents (annuaire Outlook), modèle du mail. Voir [[carnet|Carnet d'adresses]].</td></tr>
 <tr><td>🏛 Hiérarchie</td><td>Les 4 niveaux (N+1 à N+4) et les réglages de la « Note associée » (intitulé, échéance, priorité). Voir [[equipe|Travail en équipe]].</td></tr>
 <tr><td>🌴 Jours non travaillés</td><td>Voir [[jours-non-travailles|Jours non travaillés]].</td></tr>
 <tr><td>⌨ Ajout rapide</td><td>Activation et choix du raccourci global : cliquez dans la case puis appuyez sur la combinaison voulue (ex. <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>N</kbd>). Voir [[ajout-rapide|Ajout rapide]].</td></tr>
@@ -550,7 +591,7 @@
   const walk = (parent) => P.filter((p) => p.parent === parent).forEach((p) => { order.push(p.id); walk(p.id); });
   walk(null);
   /** Page d'aide associée à chaque écran de l'application (F1). */
-  const VIEW_PAGE = { tasks: 'taches', myday: 'ma-journee', kanban: 'kanban', calendar: 'calendrier', gantt: 'gantt', links: 'liens', stats: 'statistiques', archives: 'archives', config: 'configuration', fiche: 'fiche' };
+  const VIEW_PAGE = { tasks: 'taches', myday: 'ma-journee', kanban: 'kanban', calendar: 'calendrier', gantt: 'gantt', links: 'liens', docs: 'documents', stats: 'statistiques', archives: 'archives', config: 'configuration', fiche: 'fiche' };
   /** Remplace [[id|texte]] et {{img}} selon la cible (app, chm, pdf). */
   function render(html, target, imgBase) {
     return html
@@ -562,7 +603,7 @@
       })
       .replace(/\{\{img\}\}/g, imgBase || 'img');
   }
-  const HELP = { pages: P, byId, order, VIEW_PAGE, render, version: '2.5.0' };
+  const HELP = { pages: P, byId, order, VIEW_PAGE, render, version: '2.6.0' };
   if (typeof module !== 'undefined' && module.exports) module.exports = HELP;
   else window.HELP = HELP;
 })();

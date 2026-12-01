@@ -23,6 +23,8 @@ const IN_ASAR = /\.asar([\\/]|$)/.test(__dirname);
 const APP_DIR = PORTABLE_DIR || ((app.isPackaged || IN_ASAR) ? path.dirname(process.execPath) : __dirname);
 const BASE_DIR = path.join(APP_DIR, 'MesTaches-data');
 try { fs.mkdirSync(BASE_DIR, { recursive: true }); } catch (e) { /* ignore */ }
+// %MTDATA% = dossier de données (documents copiés dans MesTaches-data\Documents, chemins portables)
+process.env.MTDATA = BASE_DIR;
 app.setPath('userData', path.join(BASE_DIR, 'cache'));
 const DATA_FILE = path.join(BASE_DIR, 'data.json');
 const BACKUP_DIR = path.join(BASE_DIR, 'sauvegardes');
@@ -48,6 +50,8 @@ function defaultData() {
       { id: uid(), name: 'Calculatrice', type: 'appli', target: 'calc.exe', theme: 'th-tools' },
       { id: uid(), name: 'Outlook Web', type: 'web', target: 'https://outlook.office.com/calendar', theme: 'th-tools' }
     ],
+    docs: [],
+    contacts: [],
     meetings: [],
     reminderLog: {},
     settings: {
@@ -80,6 +84,8 @@ function defaultData() {
         mode: 'merge',
         columns: { title: 'Tâche', start: 'Début', deadline: 'Échéance', progress: 'Avancement', description: 'Description', theme: 'Thème' }
       },
+      docs: { copyToData: false, method: 'outlook', display: true, attach: true, insertLink: true, insertPath: false,
+        subject: 'Document : {nom}', body: 'Bonjour,\n\n{intro}\n\n{liens}{chemins}Cordialement,', lastTo: [] },
       gantt: { height: 'normale', radius: 6, style: 'plein', label: 'titre-pct', labelPos: 'dedans', colorBy: 'theme', showProgress: true, shadow: false },
       general: { startWithWindows: false, startHidden: false, closeToTray: true, ganttWeeks: 4, widget: false, widgetOnTop: true, soonDays: 3, autoArchiveDays: 0, appearance: 'sombre' }
     }
@@ -105,6 +111,8 @@ function loadData() {
       db = { ...def, ...raw, settings: deepMerge(def.settings, raw.settings || {}) };
       db.reminderLog = db.reminderLog || {};
       db.meetings = db.meetings || [];
+      db.docs = Array.isArray(db.docs) ? db.docs : [];
+      db.contacts = Array.isArray(db.contacts) ? db.contacts : [];
       return;
     }
   } catch (e) {
@@ -253,6 +261,7 @@ function updateTray() {
     { label: 'Tâches', click: () => showMain('tasks') },
     { label: 'Planning (Gantt)', click: () => showMain('gantt') },
     { label: 'Liens utiles', click: () => showMain('links') },
+    { label: 'Documents utiles', click: () => showMain('docs') },
     { type: 'separator' },
     { label: 'Widget flottant', type: 'checkbox', checked: !!db.settings.general.widget, click: (mi) => { db.settings.general.widget = mi.checked; saveData(); applyWidgetSetting(); broadcast(); } },
     { label: 'Ajout rapide…' + (db.settings.quickAdd && db.settings.quickAdd.enabled ? '  (' + db.settings.quickAdd.shortcut.replace('Control', 'Ctrl') + ')' : ''), click: showQuickAdd },
@@ -1002,6 +1011,158 @@ async function openLink(link) {
   return err ? { ok: false, error: err } : { ok: true };
 }
 
+// ---------------------------------------------------------------- Carnet d'adresses (annuaire Outlook) et envoi de documents
+const PS_ENTRY_INFO = `
+function Get-MtInfo($ae, $fallbackName) {
+  $o = [ordered]@{ name = [string]$fallbackName; email = ''; title = ''; dept = ''; company = ''; phone = ''; list = $false }
+  if ($ae -eq $null) { return $o }
+  try { if ($ae.Name) { $o.name = [string]$ae.Name } } catch {}
+  $t = -1; try { $t = [int]$ae.AddressEntryUserType } catch {}
+  try {
+    if ($t -eq 0 -or $t -eq 5) { $u = $ae.GetExchangeUser(); if ($u) { $o.email = [string]$u.PrimarySmtpAddress; $o.title = [string]$u.JobTitle; $o.dept = [string]$u.Department; $o.company = [string]$u.CompanyName; $o.phone = [string]$u.BusinessTelephoneNumber } }
+    elseif ($t -eq 1) { $dl = $ae.GetExchangeDistributionList(); if ($dl) { $o.email = [string]$dl.PrimarySmtpAddress; $o.list = $true } }
+    elseif ($t -eq 10) { $c = $ae.GetContact(); if ($c) { $o.email = [string]$c.Email1Address; $o.title = [string]$c.JobTitle; $o.dept = [string]$c.Department; $o.company = [string]$c.CompanyName; $o.phone = [string]$c.BusinessTelephoneNumber } }
+  } catch {}
+  if (-not $o.email -or $o.email -notmatch '@') { try { $o.email = [string]$ae.PropertyAccessor.GetProperty('http://schemas.microsoft.com/mapi/proptag/0x39FE001E') } catch {} }
+  if (-not $o.email -or $o.email -notmatch '@') { try { if ($ae.Type -eq 'SMTP') { $o.email = [string]$ae.Address } } catch {} }
+  return (New-Object psobject -Property $o)
+}`;
+const PS_HEAD = `
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+try { $ol = New-Object -ComObject Outlook.Application } catch { Write-Output '{"error":"OUTLOOK_INDISPONIBLE"}'; exit 0 }`;
+const PICK_CAPTION = 'Mes Tâches — Ajouter au carnet d\'adresses';
+function cleanContacts(items) {
+  return (items || []).map((c) => ({
+    name: String(c.name || '').trim(), email: String(c.email || '').trim(), title: String(c.title || '').trim(),
+    dept: String(c.dept || '').trim(), company: String(c.company || '').trim(), phone: String(c.phone || '').trim(), list: !!c.list
+  })).filter((c) => c.name || c.email);
+}
+/** Fenêtre « Sélectionner des noms » d'Outlook (annuaire de l'entreprise, contacts…). */
+async function pickOutlookContacts() {
+  const script = `${PS_HEAD}
+${PS_ENTRY_INFO}
+try {
+  $d = $ol.Session.GetSelectNamesDialog()
+  $d.Caption = ${psStr(PICK_CAPTION)}
+  $d.AllowMultipleSelection = $true
+  $d.NumberOfRecipientSelectors = 1
+  $d.ToLabel = 'Ajouter ->'
+  try { $d.InitialAddressList = $ol.Session.GetGlobalAddressList() } catch {}
+  if (-not $d.Display()) { Write-Output '{"canceled":true}'; exit 0 }
+  $out = @()
+  foreach ($r in $d.Recipients) { try { [void]$r.Resolve() } catch {}; $out += (Get-MtInfo $r.AddressEntry $r.Name) }
+  Write-Output (ConvertTo-Json -InputObject @{ items = @($out) } -Depth 3 -Compress)
+} catch { Write-Output ('{"error":' + (ConvertTo-Json ([string]$_.Exception.Message)) + '}') }`;
+  try {
+    // la fenêtre d'Outlook peut s'ouvrir derrière Mes Tâches : on la ramène au premier plan
+    const front = `$w = New-Object -ComObject WScript.Shell; for ($i = 0; $i -lt 12; $i++) { Start-Sleep -Milliseconds 500; if ($w.AppActivate(${psStr(PICK_CAPTION)})) { break } }`;
+    setTimeout(() => runPowerShell(front, 15000).catch(() => {}), 800);
+    const r = parsePsJson(await runPowerShell(script, 15 * 60000));
+    if (r.canceled) return { ok: true, items: [], canceled: true };
+    return { ok: true, items: cleanContacts(r.items) };
+  } catch (e) { return { ok: false, error: e.message }; }
+}
+/** Recherche par nom ou adresse : résolution Outlook (annuaire) + dossier Contacts. */
+async function searchOutlookContacts(q) {
+  q = String(q || '').trim(); if (!q) return { ok: true, items: [] };
+  const like = q.replace(/'/g, "''").replace(/"/g, '');
+  const script = `${PS_HEAD}
+${PS_ENTRY_INFO}
+try {
+  $out = @()
+  $r = $ol.Session.CreateRecipient(${psStr(q)})
+  if ($r.Resolve()) { $out += (Get-MtInfo $r.AddressEntry $r.Name) }
+  try {
+    $f = $ol.Session.GetDefaultFolder(10)
+    $flt = '@SQL=("urn:schemas:contacts:cn" LIKE ''%${like}%'' OR "urn:schemas:contacts:email1" LIKE ''%${like}%'' OR "urn:schemas:contacts:o" LIKE ''%${like}%'')'
+    $n = 0
+    foreach ($c in $f.Items.Restrict($flt)) {
+      if ($c.Class -ne 40) { continue }
+      $out += (New-Object psobject -Property ([ordered]@{ name = [string]$c.FullName; email = [string]$c.Email1Address; title = [string]$c.JobTitle; dept = [string]$c.Department; company = [string]$c.CompanyName; phone = [string]$c.BusinessTelephoneNumber; list = $false }))
+      $n++; if ($n -ge 40) { break }
+    }
+  } catch {}
+  Write-Output (ConvertTo-Json -InputObject @{ items = @($out) } -Depth 3 -Compress)
+} catch { Write-Output ('{"error":' + (ConvertTo-Json ([string]$_.Exception.Message)) + '}') }`;
+  try { const r = parsePsJson(await runPowerShell(script, 60000)); return { ok: true, items: cleanContacts(r.items) }; } catch (e) { return { ok: false, error: e.message }; }
+}
+
+const escHtml = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+/** Texte du message → HTML : adresses web et chemins (C:\…, \\serveur\…) deviennent cliquables. */
+function mailTextToHtml(text) {
+  const lines = String(text || '').split(/\r?\n/).map((line) => {
+    let h = escHtml(line);
+    h = h.replace(/\bhttps?:\/\/[^\s<]+/g, (u) => `<a href="${u}">${u}</a>`);
+    h = h.replace(/((?:[A-Za-z]:\\|\\\\)[^<\n]+?)\s*$/, (p) => `<a href="${/^\\\\/.test(p) ? 'file:' + encodeURI(p.replace(/\\/g, '/')) : 'file:///' + encodeURI(p.replace(/\\/g, '/'))}">${p}</a>`);
+    return h;
+  });
+  return `<div style="font-family:Calibri,Segoe UI,Arial,sans-serif;font-size:11pt">${lines.join('<br>')}</div><br>`;
+}
+/**
+ * Envoi d'un mail : Outlook classique (pièces jointes, signature, affichage avant envoi)
+ * ou messagerie par défaut (mailto:, sans pièce jointe : le dossier du document est ouvert).
+ */
+async function sendDocMail(job) {
+  const to = (job.to || []).filter(Boolean), cc = (job.cc || []).filter(Boolean);
+  if (!to.length && !cc.length && !job.display) return { ok: false, error: 'Aucun destinataire' };
+  const attachments = (job.attachments || []).map((p) => expandEnv(p));
+  const missing = attachments.filter((p) => !fs.existsSync(p));
+  if (missing.length) return { ok: false, error: 'Document introuvable : ' + missing.join(', ') };
+  const mailto = () => {
+    const q = [];
+    if (cc.length) q.push('cc=' + encodeURIComponent(cc.join(',')));
+    q.push('subject=' + encodeURIComponent(job.subject || ''));
+    let body = job.text || '';
+    if (attachments.length) body += '\n\n(Pièce(s) jointe(s) à ajouter : ' + attachments.map((p) => path.basename(p)).join(', ') + ')';
+    q.push('body=' + encodeURIComponent(body));
+    shell.openExternal('mailto:' + to.map((a) => encodeURIComponent(a).replace(/%40/g, '@')).join(',') + '?' + q.join('&'));
+    if (attachments.length) shell.showItemInFolder(attachments[0]);
+    return { ok: true, method: 'mailto', manualAttach: attachments.length };
+  };
+  if (job.method === 'mailto' || process.platform !== 'win32') return mailto();
+  const tmp = path.join(BASE_DIR, 'cache', 'mail-' + uid() + '.json');
+  fs.mkdirSync(path.dirname(tmp), { recursive: true });
+  fs.writeFileSync(tmp, JSON.stringify({ to, cc, subject: job.subject || '', html: mailTextToHtml(job.text), attachments, display: job.display !== false }), 'utf8');
+  const script = `${PS_HEAD}
+try {
+  $job = Get-Content -Raw -Encoding UTF8 ${psStr(tmp)} | ConvertFrom-Json
+  $m = $ol.CreateItem(0)
+  foreach ($a in @($job.to)) { if ($a) { $r = $m.Recipients.Add([string]$a); $r.Type = 1 } }
+  foreach ($a in @($job.cc)) { if ($a) { $r = $m.Recipients.Add([string]$a); $r.Type = 2 } }
+  [void]$m.Recipients.ResolveAll()
+  $m.Subject = [string]$job.subject
+  $insp = $m.GetInspector
+  $sig = [string]$m.HTMLBody
+  $b = $sig.IndexOf('<body', [StringComparison]::OrdinalIgnoreCase)
+  if ($b -ge 0) { $e = $sig.IndexOf('>', $b); $m.HTMLBody = $sig.Substring(0, $e + 1) + [string]$job.html + $sig.Substring($e + 1) } else { $m.HTMLBody = [string]$job.html + $sig }
+  foreach ($p in @($job.attachments)) { if ($p) { [void]$m.Attachments.Add([string]$p) } }
+  if ($job.display) { $m.Display() } else { $m.Send() }
+  Write-Output '{"ok":true}'
+} catch { Write-Output ('{"error":' + (ConvertTo-Json ([string]$_.Exception.Message)) + '}') }`;
+  try {
+    parsePsJson(await runPowerShell(script, 120000));
+    return { ok: true, method: 'outlook', sent: job.display === false };
+  } catch (e) {
+    if (/introuvable/.test(e.message)) { const r = mailto(); r.fallback = true; return r; } // pas d'Outlook classique (ex. nouvel Outlook)
+    return { ok: false, error: e.message };
+  } finally { try { fs.unlinkSync(tmp); } catch (_) { /* ignore */ } }
+}
+/** Copie un document dans MesTaches-data\Documents (chemin portable %MTDATA%\Documents\…). */
+function storeDocument(p) {
+  const src = expandEnv(p);
+  const dir = path.join(BASE_DIR, 'Documents');
+  fs.mkdirSync(dir, { recursive: true });
+  const ext = path.extname(src), base = path.basename(src, ext);
+  let name = base + ext, i = 2;
+  while (fs.existsSync(path.join(dir, name))) name = `${base} (${i++})${ext}`;
+  fs.copyFileSync(src, path.join(dir, name));
+  return ['%MTDATA%', 'Documents', name].join(path.sep);
+}
+function docInfo(p) {
+  try { const st = fs.statSync(expandEnv(p)); return { exists: true, size: st.size, dir: st.isDirectory(), mtime: st.mtime.toISOString() }; } catch (e) { return { exists: false }; }
+}
+
 // ---------------------------------------------------------------- Démarrage auto
 function applyAutoStart() {
   if (process.platform !== 'win32') return;
@@ -1169,6 +1330,8 @@ ipcMain.handle('data:save', (_e, payload) => {
     schedulePush();
   }
   if (Array.isArray(payload.links)) db.links = payload.links;
+  if (Array.isArray(payload.docs)) db.docs = payload.docs;
+  if (Array.isArray(payload.contacts)) db.contacts = payload.contacts;
   if (payload.settings && typeof payload.settings === 'object') db.settings = deepMerge(defaultData().settings, payload.settings);
   saveData();
   if (prevSettings !== JSON.stringify(db.settings)) { applyAutoStart(); scheduleOutlook(); applyWidgetSetting(); registerShortcut(); }
@@ -1234,7 +1397,7 @@ ipcMain.handle('backup:import', async () => {
     if (!Array.isArray(raw.tasks)) throw new Error('Fichier non reconnu');
     writeNow();
     fs.copyFileSync(DATA_FILE, DATA_FILE + '.avant-restauration');
-    db.tasks = raw.tasks; db.links = raw.links || []; db.meetings = raw.meetings || [];
+    db.tasks = raw.tasks; db.links = raw.links || []; db.meetings = raw.meetings || []; db.docs = raw.docs || []; db.contacts = raw.contacts || [];
     db.settings = deepMerge(defaultData().settings, raw.settings || {});
     db.reminderLog = {};
     saveData(); broadcast(); applyWidgetSetting(); scheduleOutlook();
@@ -1244,6 +1407,12 @@ ipcMain.handle('backup:import', async () => {
 ipcMain.handle('outlook:sync', async () => { const r = await syncOutlook(); broadcast(); return r; });
 ipcMain.handle('link:open', (_e, link) => openLink(link));
 ipcMain.handle('path:resolve', (_e, p) => resolveShortcut(p));
+ipcMain.handle('contacts:pick', () => pickOutlookContacts());
+ipcMain.handle('contacts:search', (_e, q) => searchOutlookContacts(q));
+ipcMain.handle('mail:send', (_e, job) => sendDocMail(job || {}));
+ipcMain.handle('doc:store', (_e, p) => { try { return { ok: true, path: storeDocument(p) }; } catch (e) { return { ok: false, error: e.message }; } });
+ipcMain.handle('doc:info', (_e, p) => docInfo(p));
+ipcMain.handle('doc:show', (_e, p) => { const f = expandEnv(p); if (!fs.existsSync(f)) return false; shell.showItemInFolder(f); return true; });
 ipcMain.handle('link:pick', async (_e, type) => {
   const props = type === 'dossier' ? ['openDirectory'] : ['openFile'];
   const filters = type === 'appli' ? [{ name: 'Applications', extensions: ['exe', 'lnk', 'bat', 'cmd', 'url', 'appref-ms'] }, { name: 'Tous', extensions: ['*'] }] : [{ name: 'Tous', extensions: ['*'] }];
@@ -1353,6 +1522,38 @@ if (process.env.MT_SHOT) {
     await js(`(() => { const v = lv(); v.size = 'mini'; v.cols = 4; v.showHidden = true; save(); renderLinks(); })()`); await wait(300); await shot(mainWin, 'links-mini');
     await js(`(() => { D.settings.linksView = JSON.parse(JSON.stringify(LV_DEF)); delete D.links[0].hidden; delete D.links[1].showTarget; delete D.links[1].icon; save(); renderLinks(); })()`);
     await js(`editLink(D.links[1])`); await wait(500); await shot(mainWin, 'links-edit'); await js(`closeModal()`);
+    // ---- documents utiles + carnet d'adresses
+    fs.writeFileSync(path.join(out, 'Procédure qualité.pdf'), 'x'.repeat(250000));
+    const dt = await js(`(() => {
+      const out = {};
+      D.contacts = []; D.docs = [];
+      out.parsed = parseAddresses('Marie Dupont <marie.dupont@exemple.fr>; paul.martin@exemple.fr, n\\'importe quoi\\nJean Lefèvre jean.lefevre@exemple.fr');
+      const r1 = upsertContacts(out.parsed, 'manuel'); const r2 = upsertContacts([{ name: 'Marie D.', email: 'MARIE.DUPONT@exemple.fr', title: 'Qualité' }], 'outlook');
+      out.upsert = [r1.added, r2.added, r2.updated, D.contacts.length, D.contacts[0].title];
+      Object.assign(D.contacts[0], { fav: true, group: 'Qualité', dept: 'Direction qualité' }); D.contacts[1].group = 'Qualité'; D.contacts[2].title = 'Responsable achats';
+      upsertContacts([{ name: 'Sophie Bernard', email: 'sophie.bernard@exemple.fr', title: 'Acheteuse', dept: 'Achats', company: 'Exemple SA' }, { name: 'Direction', email: 'direction@exemple.fr', list: true }], 'outlook');
+      D.docs.push({ id: 'doc-1', name: 'Procédure qualité', file: ${JSON.stringify(path.join(out, 'Procédure qualité.pdf'))}, url: 'https://intranet.exemple.fr/qualite/procedure', theme: 'th-work', description: 'Version 4 — validée', fav: true, createdAt: new Date().toISOString(), sent: [{ at: new Date().toISOString(), to: ['Marie Dupont'] }] });
+      D.docs.push({ id: 'doc-2', name: 'Note de frais', file: 'C:\\\\Modeles\\\\Note de frais.xlsx', url: '', theme: 'th-admin', description: '', createdAt: new Date().toISOString(), sent: [] });
+      D.docs.push({ id: 'doc-3', name: 'Portail RH', file: '', url: 'https://rh.exemple.fr', theme: 'th-admin', description: 'Congés, fiches de paie', createdAt: new Date().toISOString(), sent: [] });
+      commit();
+      const c1 = composeMail([D.docs[0]], { attach: true, insertLink: true, insertPath: false }, {});
+      const c2 = composeMail([D.docs[2]], { attach: false, insertLink: true, insertPath: false }, {});
+      const c3 = composeMail([D.docs[0], D.docs[1]], { attach: true, insertLink: false, insertPath: true }, { 'doc-2': { path: 'C:\\\\Modeles\\\\Note de frais.xlsx' } });
+      out.c1 = c1; out.c2 = c2.text; out.c3 = c3.text;
+      return out; })()`);
+    console.log('[TEST docs]', JSON.stringify(dt));
+    const st = await js(`(async () => { const r = await api.docStore(D.docs[0].file); const i = await api.docInfo(r.path); return { r, exists: i.exists, size: i.size }; })()`);
+    console.log('[TEST docstore]', JSON.stringify(st));
+    console.log('[TEST mailhtml]', mailTextToHtml('Lien : https://a.fr/x?y=1\nEmplacement : \\\\srv\\partage\\doc.pdf\n<b>'));
+    mainWin.webContents.send('navigate', 'docs'); await wait(500); await js(`DSEL.add('doc-1'); renderDocs()`); await wait(200); await shot(mainWin, 'docs');
+    await js(`(() => { const b = document.querySelector('.doc-row[data-id="doc-1"] [data-da="quick"]'); const r = b.getBoundingClientRect(); openQuickSend([D.docs[0]], r.left, r.bottom + 4); })()`); await wait(300); await shot(mainWin, 'docs-quick'); await js(`hideCtx()`);
+    await js(`openSendDocs([D.docs[0]])`); await wait(900);
+    await js(`(() => { const m = document.querySelector('#modal'); m.querySelector('.sc [data-to]').click(); m.querySelectorAll('.sc [data-cc]')[2].click(); })()`); await wait(300); await shot(mainWin, 'docs-send');
+    await js(`closeModal(); editDoc(D.docs[0])`); await wait(600); await shot(mainWin, 'docs-edit'); await js(`closeModal()`);
+    mainWin.webContents.send('navigate', 'config'); await wait(400); await js(`CFG_TAB = 'carnet'; renderConfig()`); await wait(400); await shot(mainWin, 'config-carnet');
+    const ct = await js(`(() => ({ tabs: document.querySelectorAll('#cfg-tabs button').length, visible: [...document.querySelectorAll('#cfg > .card')].filter(c => !c.hidden).map(c => c.querySelector('h2').textContent) }))()`);
+    console.log('[TEST cfgtabs]', JSON.stringify(ct));
+    await js(`CFG_TAB = 'tout'; renderConfig()`);
     if (process.env.MT_SHOT_LINKS) { app.exit(0); return; }
     // ---- équipe
     mainWin.webContents.send('navigate', 'tasks'); await wait(400);

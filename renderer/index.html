@@ -15,6 +15,7 @@
     <button class="nav" data-view="calendar"><span class="ico">📅</span> Calendrier</button>
     <button class="nav" data-view="gantt"><span class="ico">▤</span> Planning (Gantt)</button>
     <button class="nav" data-view="links"><span class="ico">🔗</span> Liens utiles</button>
+    <button class="nav" data-view="docs"><span class="ico">📑</span> Documents utiles</button>
     <button class="nav" data-view="stats"><span class="ico">📊</span> Statistiques</button>
     <button class="nav" data-view="archives"><span class="ico">🗄</span> Archives</button>
     <button class="nav" data-view="config"><span class="ico">⚙</span> Configuration</button>
@@ -136,6 +137,20 @@
     </section>
 
     <!-- ======================= STATISTIQUES ======================= -->
+    <!-- ======================= DOCUMENTS ======================= -->
+    <section class="view" id="view-docs">
+      <div class="view-head">
+        <h1>Documents utiles</h1>
+        <button class="btn primary" id="btn-new-doc">＋ Ajouter un document</button>
+        <select id="doc-theme" style="width:170px"></select>
+        <input type="search" id="doc-search" placeholder="Rechercher…" style="width:220px">
+        <button class="btn" id="btn-doc-send" disabled>✉ Envoyer la sélection</button>
+        <div class="spacer"></div>
+        <span style="color:var(--muted);font-size:12.5px">Astuce : glissez un fichier ou une adresse web dans la liste · clic droit = transfert rapide</span>
+      </div>
+      <div class="card docs-list" id="docs-list"></div>
+    </section>
+
     <section class="view" id="view-stats">
       <div class="view-head"><h1>Statistiques</h1><select id="st-theme"></select><div class="spacer"></div></div>
       <div id="stats-body" class="stats-body"></div>

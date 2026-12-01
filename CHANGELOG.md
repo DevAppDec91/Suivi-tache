@@ -1,5 +1,12 @@
 # Historique des versions
 
+## 2.6.0
+- Nouvel onglet **📑 Documents utiles** : chaque élément peut avoir un fichier, un lien, ou les deux ; thème, description, favori ; copie facultative dans `MesTaches-data\Documents` ; glisser-déposer (un dépôt sur un document le complète).
+- **Envoi par mail** d'un ou plusieurs documents : destinataires À/Cc depuis le carnet, groupes, derniers destinataires ; pièce jointe, lien et/ou emplacement du fichier ; signature Outlook ; vérification avant envoi ou envoi direct. Messagerie par défaut (mailto) si Outlook classique est absent.
+- **⚡ Transfert rapide** (▾ ou clic droit) vers les favoris, les groupes ou les derniers destinataires ; historique « Dernier envoi ».
+- Configuration en **onglets**, dont **📇 Carnet d'adresses** : ajout depuis l'annuaire Outlook (fenêtre « Sélectionner des noms »), recherche Outlook, collage d'adresses, import de l'équipe ; favoris et groupes ; réglages et modèle de l'envoi de documents.
+- Mise à jour depuis la 2.4.0 ou 2.5.0 : remplacer seulement `resources\app.asar` suffit (même moteur Electron).
+
 ## 2.5.0
 - Liens utiles : bouton **⚙ Affichage** — intitulé de la page, taille des encarts (mini, compacte, normale, grande), nombre de colonnes ou largeur minimale, tri manuel ou alphabétique, affichage ou non des chemins, des icônes, du nombre de liens et des thèmes vides.
 - Encarts : déplacement par glisser-déposer du titre ou par ▲ ▼, réduction/dépliage, largeur double, intitulé personnalisé (double-clic), masquage.
