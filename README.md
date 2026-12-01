@@ -18,6 +18,7 @@ Gestionnaire de tâches **portable** pour Windows 10/11 (sans installation), pen
 | **Outlook** | Réunions (Outlook classique ou lien ICS), **mails signalés → tâches**, envoi des échéances dans le calendrier, export .ics |
 | **Excel** | Import avec détection des colonnes (dont Responsable et Tâche parente), export, modèle |
 | **Liens utiles** | Dossiers, fichiers, applications et sites web classés par thème ; affichage personnalisable (taille et position des encarts, intitulés, chemins visibles ou non, liens masqués) |
+| **Version partagée** | Dossier commun (réseau ou SharePoint/OneDrive) pour toute l'équipe, sans serveur : tâches d'équipe, planning, **absences**, documents et liens communs ; **espace personnel** (mes tâches, tâches privées, mails à traiter, rendez-vous, mes liens) et réglages personnels ; responsables, historique, corbeille, hors connexion |
 | **Documents utiles** | Fichiers et/ou liens à consulter ; **envoi par mail** (pièce jointe, lien, emplacement) et **transfert rapide** vers les favoris ou groupes du **carnet d'adresses** (alimenté par l'annuaire Outlook) |
 | **Ajout rapide** | En langage naturel, depuis n'importe quel programme (`Ctrl+Alt+T`) : `Rapport vendredi 16h #Travail +Marie !! chaque mois` |
 | **Aide** | Aide intégrée (F1) type CHM, fichier `.chm` et guide utilisateur PDF |

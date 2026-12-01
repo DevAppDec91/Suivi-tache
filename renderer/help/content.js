@@ -22,6 +22,7 @@
   <div class="cardh"><b>▤ Planifier</b>Gantt sur 4 semaines, glisser-déposer, jalons, congés et RTT, export PDF. Voir [[gantt|Planning (Gantt)]].</div>
   <div class="cardh"><b>📅 Se synchroniser</b>Réunions Outlook, mails signalés, envoi des échéances dans l'agenda. Voir [[outlook|Outlook]].</div>
   <div class="cardh"><b>👥 Travailler en équipe</b>Composition de l'équipe, tâches et sous-tâches attribuées, charge par personne. Voir [[equipe|Travail en équipe]].</div>
+  <div class="cardh"><b>🤝 Partager</b>Version partagée : tâches d'équipe, planning, absences, documents et liens communs dans un dossier commun, avec un espace personnel pour chacun. Voir [[partage|Version partagée]].</div>
   <div class="cardh"><b>🔗 Accéder vite</b>Liens vers dossiers, applications et sites classés par thème. Voir [[liens|Liens utiles]].</div>
 </div>
 <h2>Par où commencer ?</h2>
@@ -260,6 +261,8 @@
 <li>pour plusieurs tâches d'un coup : [[selection|sélection multiple]] → <b>📝 Note associée</b>.</li></ul>
 <p>Une <b>sous-tâche</b> est alors créée automatiquement, <b>attribuée au groupe hiérarchie</b> (aux niveaux cochés « Notes » dans la configuration), intitulée par défaut « Note associée : <i>intitulé de la tâche</i> », avec une échéance 2 jours avant celle de la tâche et une priorité moyenne (réglables dans Configuration → Hiérarchie → Note associée).</p>
 <p>Dans la liste, l'icône 📝 indique une tâche avec note associée (📝✔ quand la note est terminée) ; la sous-tâche de note est marquée 🏛📝. Décocher « Note associée » propose de supprimer ou de garder la sous-tâche. Pour une sous-tâche, la note est créée à côté d'elle, sous la même tâche principale.</p>
+<h2>Groupes de personnes</h2>
+<p>[[configuration|Configuration]] → <b>👥 Groupes de personnes</b> : créez des groupes (ex. « Qualité », « Équipe de nuit ») et cochez leurs membres. Un groupe s'attribue comme une personne (bouton <b>👥 Nom du groupe</b> dans « Attribuée à », dans les sous-tâches et en sélection multiple) ; la tâche apparaît alors dans « Mes tâches » de chaque membre du groupe. Voir aussi la [[partage|version partagée]].</p>
 <h2>2. Attribuer une tâche</h2>
 <ul><li>Dans la [[fiche|fiche]] : champ <b>👥 Attribuée à</b>, cliquez sur une ou plusieurs personnes.</li>
 <li>Avec l'[[ajout-rapide|ajout rapide]] : <code>+Marie</code> (prénom, nom ou initiales) : <code>Préparer l'audit vendredi +Marie +PM</code>.</li>
@@ -445,6 +448,71 @@
 <p>Dans le même onglet : messagerie utilisée (Outlook classique ou messagerie par défaut), vérification avant envoi, options cochées par défaut, copie des nouveaux documents, et <b>modèle</b> de l'objet et du message. Variables : <code>{nom}</code>, <code>{intro}</code> (« Veuillez trouver ci-joint… » ou « Voici… » selon qu'un fichier est joint), <code>{documents}</code>, <code>{liens}</code>, <code>{chemins}</code>, <code>{date}</code>.</p>`);
 
   // =====================================================================
+  page('version-partagee', 'Version partagée (équipe)', null, ['partage'], '');
+  page('partage', '🤝 Version partagée : principe et mise en place', 'version-partagee', ['version partagée', 'partage', 'partager', 'équipe', 'dossier commun', 'réseau', 'serveur', 'sharepoint', 'onedrive', 'collègues', 'commun', 'personnel', 'mon espace', 'mes tâches', 'privée', 'rejoindre', 'créer', 'identifiant windows', 'session'], `
+<p>La version partagée permet à toute une équipe de travailler sur les mêmes tâches, le même planning et les mêmes documents, tout en gardant un <b>espace personnel</b> et ses propres réglages.</p>
+<figure><img src="{{img}}/partage-mes-taches.png" alt="Mon espace et Équipe"><figcaption>Le menu est divisé en « Mon espace » et « Équipe » ; le voyant en bas indique la connexion au dossier commun.</figcaption></figure>
+<h2>Ce qui est commun, ce qui reste personnel</h2>
+<table><tr><th>👥 Commun à l'équipe</th><th>👤 Personnel (sur votre poste)</th></tr>
+<tr><td>Tâches d'équipe : ajout, modification, attribution, avancement, notes<br>Planning (Gantt), Kanban, calendrier et statistiques de l'équipe<br>Planning des [[absences|absences]]<br>[[documents|Documents utiles]] et carnet d'adresses<br>Liens communs<br>Équipe, hiérarchie, groupes de personnes, thèmes</td>
+<td>Tâches privées 🔒<br>Mails à traiter (mails signalés d'Outlook)<br>Mes rendez-vous Outlook<br>Mes liens<br>« Ma journée », rappels personnels, couleurs et aspect des barres, favoris ★<br>Organisation des pages (encarts, colonnes, filtres, modèles), apparence, réglages Outlook et calendrier</td></tr></table>
+<p>Chacun choisit donc sa propre présentation : masquer un lien commun, changer sa couleur ou l'ajouter à sa journée ne change rien chez les collègues.</p>
+<h2>Le dossier commun</h2>
+<p>Les données de l'équipe sont rangées dans un <b>dossier où tous les membres peuvent lire et écrire</b> : un partage réseau (<code>\\\\serveur\\partage\\MesTaches-Equipe</code>), ou un dossier SharePoint / Teams / OneDrive synchronisé sur chaque poste. <b>Aucun serveur n'est à installer.</b> Chaque tâche est un petit fichier : deux personnes qui modifient deux tâches différentes n'entrent jamais en conflit.</p>
+<h2>Mise en place</h2>
+<figure><img src="{{img}}/config-partage.png" alt="Onglet Partage"><figcaption>Configuration → onglet 🤝 Partage, une fois la version partagée activée.</figcaption></figure>
+<ol><li><b>Le responsable</b> (une seule fois) : [[configuration|Configuration]] → onglet <b>🤝 Partage</b> → choisissez le dossier commun (<i>Parcourir…</i>) → <b>Activer la version partagée…</b> → <b>Créer l'espace d'équipe</b>. Son équipe, sa hiérarchie, ses groupes et ses thèmes deviennent communs ; il choisit de partager ou non ses tâches et ses liens actuels.</li>
+<li>Dans Configuration → <b>👥 Équipe</b>, il coche <b>Resp.</b> pour les responsables et renseigne l'<b>identifiant Windows</b> de chacun (le nom de session, par exemple <code>jdupont</code>) : chaque collègue sera reconnu automatiquement.</li>
+<li><b>Chaque collègue</b> : même chemin → choisit <b>le même dossier</b> → <b>Rejoindre</b>. Ses tâches actuelles restent privées (sauf s'il choisit de les partager), ses documents et contacts sont ajoutés à ceux de l'équipe.</li>
+<li>Si l'application ne vous reconnaît pas, choisissez votre nom dans <b>Vous êtes</b> (onglet Partage).</li></ol>
+<h2>Mon espace</h2>
+<ul><li><b>Mes tâches</b> : les tâches qui vous sont attribuées directement <i>ou via un groupe dont vous faites partie</i> (par exemple « Qualité » ou « 🏛 Hiérarchie »), vos tâches privées et celles que vous avez créées sans les attribuer.</li>
+<li><b>Mails à traiter</b> : les mails marqués d'un drapeau dans Outlook (voir [[outlook|Outlook]]) ; toujours privés.</li>
+<li><b>Mes rendez-vous</b> : vos réunions Outlook des prochains jours, avec un bouton pour créer une tâche de préparation.</li>
+<li><b>Mes liens</b> : vos liens personnels. Un clic droit → <i>Partager avec l'équipe</i> les fait passer dans les <b>Liens communs</b>.</li></ul>
+<p>Les rappels, le nombre affiché sur l'icône de la barre des tâches, le widget et l'envoi des échéances vers Outlook ne concernent que <b>vos</b> tâches.</p>
+<h2>Tâches privées 🔒</h2>
+<p>Cochez <b>🔒 Privée</b> dans la fiche d'une tâche (ou sélection multiple → Attribuer… → <i>Rendre privée(s)</i>) : elle ne quitte pas votre poste. Décochez pour la partager. Réglage « Nouvelles tâches privées par défaut » dans l'onglet Partage.</p>
+<h2>Les vues de l'équipe</h2>
+<p>Kanban, calendrier, planning et statistiques ont un choix <b>👥 Tâches d'équipe / 👤 Mes tâches / Équipe et privées</b> en haut de la page.</p>
+<h2>En cas de coupure réseau</h2>
+<p>L'application continue de fonctionner avec la dernière version connue. Vos modifications sont gardées (« n en attente » en bas du menu) et envoyées dès que le dossier est de nouveau accessible. Le voyant en bas du menu indique l'état ; un clic force la synchronisation.</p>
+<h2>Modifications simultanées</h2>
+<p>Les changements des collègues apparaissent en quelques secondes. Si deux personnes modifient la même tâche, seuls les champs réellement modifiés sont enregistrés : l'un change l'avancement, l'autre l'échéance, les deux sont conservés. Si le même champ est modifié des deux côtés, la dernière modification est retenue et un message vous prévient.</p>
+<p>Quitter la version partagée (onglet Partage) ne touche pas au dossier commun ; vous pouvez garder une copie personnelle des éléments de l'équipe.</p>`);
+
+  page('droits', '🔒 Responsables, droits, historique et corbeille', 'version-partagee', ['droits', 'responsable', 'responsables', 'permission', 'supprimer', 'archiver', 'historique', 'journal', 'corbeille', 'restaurer', 'qui a modifié', 'traçabilité'], `
+<h2>Qui peut faire quoi ?</h2>
+<table><tr><th>Action</th><th>Membre</th><th>Responsable</th></tr>
+<tr><td>Ajouter, modifier, attribuer, terminer une tâche d'équipe</td><td>✔</td><td>✔</td></tr>
+<tr><td>Ajouter et modifier documents, liens communs, contacts</td><td>✔</td><td>✔</td></tr>
+<tr><td>Saisir ses propres absences</td><td>✔</td><td>✔</td></tr>
+<tr><td>Saisir les absences des autres</td><td>—</td><td>✔</td></tr>
+<tr><td>Supprimer ou archiver un élément commun</td><td>— (sauf un élément créé il y a moins de 10 minutes, pour corriger une erreur)</td><td>✔</td></tr>
+<tr><td>Modifier l'équipe, la hiérarchie, les groupes, la note associée</td><td>— (seulement indiquer « Moi »)</td><td>✔</td></tr>
+<tr><td>Restaurer depuis la corbeille</td><td>—</td><td>✔</td></tr></table>
+<p>Les responsables sont désignés par la case <b>Resp.</b> dans Configuration → Équipe (ou Hiérarchie). Tant qu'aucun responsable n'est désigné, tout le monde a tous les droits.</p>
+<p>Vos tâches privées et vos liens personnels restent entièrement sous votre contrôle.</p>
+<h2>Historique</h2>
+<p>Chaque modification d'un élément commun est tracée : qui, quand, quoi (et quels champs). Consultez-le dans la [[fiche|fiche]] d'une tâche (bouton <b>🕘 Historique</b>), dans <b>Archives</b> ou dans l'onglet <b>Partage</b>. La fiche indique aussi « Créé par … · modifié par … le … ».</p>
+<h2>Corbeille</h2>
+<p>Un élément supprimé n'est pas perdu : il va dans la <b>corbeille de l'équipe</b> (Archives → 🗑 Corbeille de l'équipe, réservée aux responsables), d'où il peut être <b>restauré</b> ou supprimé définitivement.</p>`);
+
+  page('absences', '🌴 Absences de l\'équipe', 'version-partagee', ['absences', 'absence', 'congés', 'vacances', 'rtt', 'formation', 'déplacement', 'maladie', 'télétravail', 'planning des absences', 'disponibilité', 'absents'], `
+<figure><img src="{{img}}/absences.png" alt="Planning des absences"><figcaption>Le planning des absences de l'équipe.</figcaption></figure>
+<p>Le menu <b>🌴 Absences</b> présente les absences de toute l'équipe sur plusieurs semaines : une ligne par personne, une colonne par jour (week-ends et jours fériés hachurés, aujourd'hui en surbrillance).</p>
+<h2>Saisir une absence</h2>
+<ul><li>Cliquez dans votre ligne sur un jour, ou <b>glissez sur plusieurs jours</b> ; ou bouton <b>＋ Absence</b>.</li>
+<li>Choisissez le type : Congés, RTT, Formation, Déplacement, Maladie, Télétravail ou Autre, éventuellement une demi-journée (matin / après-midi) et un commentaire visible par l'équipe.</li>
+<li>La fenêtre indique le nombre de jours ouvrés, un chevauchement éventuel et <b>les tâches de la personne qui arrivent à échéance pendant l'absence</b>.</li>
+<li>Cliquez sur une absence pour la modifier ou la supprimer.</li></ul>
+<p>Vos congés déjà saisis dans [[jours-non-travailles|Jours non travaillés]] peuvent être ajoutés d'un clic (lien sous le planning).</p>
+<h2>Où les absences sont-elles utilisées ?</h2>
+<ul><li><b>Ma journée</b> affiche « 🌴 Absents aujourd'hui ».</li>
+<li>Dans la fiche d'une tâche, un avertissement ⚠ apparaît si une personne attribuée est absente entre le début et l'échéance.</li></ul>
+<p>Filtres : toute l'équipe, moi, l'équipe sans la hiérarchie, la hiérarchie, ou un groupe. Périodes de 4 semaines à 6 mois, avec ◀ ▶ pour avancer ou reculer.</p>`);
+
+  // =====================================================================
   page('integrations', 'Outlook et Excel', null, ['intégrations'], '');
   page('outlook', '📅 Outlook', 'integrations', ['outlook', 'réunions', 'calendrier outlook', 'synchronisation', 'ics', 'nouvel outlook', 'outlook web', 'mails signalés', 'drapeau', 'flag', 'envoyer les échéances', 'agenda'], `
 <p>Configuration → <i>Calendrier Outlook</i>, cochez <b>Activer la liaison avec Outlook</b> puis choisissez la méthode.</p>
@@ -592,7 +660,7 @@
   const walk = (parent) => P.filter((p) => p.parent === parent).forEach((p) => { order.push(p.id); walk(p.id); });
   walk(null);
   /** Page d'aide associée à chaque écran de l'application (F1). */
-  const VIEW_PAGE = { tasks: 'taches', myday: 'ma-journee', kanban: 'kanban', calendar: 'calendrier', gantt: 'gantt', links: 'liens', docs: 'documents', stats: 'statistiques', archives: 'archives', config: 'configuration', fiche: 'fiche' };
+  const VIEW_PAGE = { tasks: 'taches', myday: 'ma-journee', kanban: 'kanban', calendar: 'calendrier', gantt: 'gantt', links: 'liens', mylinks: 'liens', mytasks: 'partage', mails: 'outlook', meetings: 'outlook', absences: 'absences', docs: 'documents', stats: 'statistiques', archives: 'archives', config: 'configuration', fiche: 'fiche' };
   /** Remplace [[id|texte]] et {{img}} selon la cible (app, chm, pdf). */
   function render(html, target, imgBase) {
     return html
@@ -604,7 +672,7 @@
       })
       .replace(/\{\{img\}\}/g, imgBase || 'img');
   }
-  const HELP = { pages: P, byId, order, VIEW_PAGE, render, version: '2.7.0' };
+  const HELP = { pages: P, byId, order, VIEW_PAGE, render, version: '3.0.0' };
   if (typeof module !== 'undefined' && module.exports) module.exports = HELP;
   else window.HELP = HELP;
 })();

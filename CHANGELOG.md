@@ -1,5 +1,15 @@
 # Historique des versions
 
+## 3.0.0 — version partagée
+- **Version partagée** : un dossier commun (partage réseau, SharePoint/OneDrive synchronisé) réunit l'équipe, sans serveur. Un fichier par élément, fusion champ par champ des modifications simultanées, fonctionnement hors connexion avec envoi différé, cache local.
+- **Mon espace** : Ma journée, **Mes tâches** (attribuées directement ou via un groupe, tâches privées 🔒), **Mails à traiter**, **Mes rendez-vous** (Outlook, création d'une tâche de préparation), **Mes liens**.
+- **Équipe** : tâches d'équipe, Kanban / calendrier / planning / statistiques avec choix « équipe / mes tâches / équipe et privées », **planning des absences** (congés, RTT, formation, déplacement, maladie, télétravail ; absents du jour ; alerte dans la fiche), documents utiles, **liens communs**, carnet d'adresses commun.
+- **Groupes de personnes** attribuables comme une personne.
+- **Responsables** : suppression, archivage et gestion de l'équipe réservés ; **historique** des modifications (qui, quand, quels champs) ; **corbeille** de l'équipe restaurable.
+- Identification automatique par la **session Windows** ; réglages d'apparence et d'organisation (Ma journée, couleurs, rappels, favoris, masquage et ordre des liens, encarts…) toujours personnels.
+- Configuration : onglet **🤝 Partage** (créer, rejoindre, quitter en gardant une copie).
+- Mise à jour depuis la 2.x : remplacer seulement `resources\app.asar` suffit (même moteur Electron). Sans activation du partage, l'application fonctionne comme avant.
+
 ## 2.7.0
 - Liens utiles : disposition **colonnes libres** (par défaut) — les encarts s'empilent sans espace vide et se déplacent par glisser-déposer du titre vers n'importe quelle colonne, entre deux encarts ou en bas d'une colonne ; menu ⋯ « Colonne de gauche / de droite » ; « Répartir automatiquement ». La grille alignée reste disponible.
 - Le chemin / l'adresse sous le nom des liens est masqué par défaut.

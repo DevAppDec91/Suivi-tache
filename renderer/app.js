@@ -12,7 +12,7 @@ let saveT = null;
 let pendingSave = false;
 const UNDO = [], REDO = [];
 let lastSnap = null;
-const snapNow = () => JSON.stringify({ tasks: D.tasks, links: D.links, docs: D.docs, contacts: D.contacts, settings: D.settings });
+const snapNow = () => JSON.stringify({ tasks: D.tasks, links: D.links, docs: D.docs, contacts: D.contacts, absences: D.absences, settings: D.settings });
 function recordUndo() {
   const s = snapNow();
   if (lastSnap && s !== lastSnap) { UNDO.push(lastSnap); if (UNDO.length > 80) UNDO.shift(); REDO.length = 0; }
@@ -21,11 +21,35 @@ function recordUndo() {
 function save(now, noUndo) {
   clearTimeout(saveT);
   pendingSave = true;
-  const go = () => { saveT = null; if (!noUndo) recordUndo(); return api.save({ tasks: D.tasks, links: D.links, docs: D.docs, contacts: D.contacts, settings: D.settings }).finally(() => { if (!saveT) pendingSave = false; }); };
+  const go = () => { saveT = null; if (!noUndo) recordUndo(); return api.save({ tasks: D.tasks, links: D.links, docs: D.docs, contacts: D.contacts, absences: D.absences || [], settings: D.settings }).finally(() => { if (!saveT) pendingSave = false; }); };
   if (now) return go();
   saveT = setTimeout(go, 250);
 }
-function applySnap(s) { const o = JSON.parse(s); D.tasks = o.tasks; D.links = o.links; D.docs = o.docs || []; D.contacts = o.contacts || []; D.settings = o.settings; lastSnap = s; save(true, true); SEL.clear(); renderAll(); }
+function applySnap(s) {
+  const o = JSON.parse(s);
+  if (SHM()) {
+    // version partagée : on n'annule que ce que j'ai modifié moi-même ; le travail des autres est conservé
+    for (const k of ['tasks', 'links', 'docs', 'contacts', 'absences']) o[k] = undoShared(D[k] || [], o[k] || [], k);
+    const keepShared = ['team', 'hierarchy', 'groups', 'noteAssoc', 'subtasks'];
+    if (!isMgr()) keepShared.forEach((k) => { o.settings[k] = D.settings[k]; });
+  }
+  D.tasks = o.tasks; D.links = o.links; D.docs = o.docs || []; D.contacts = o.contacts || []; D.absences = o.absences || []; D.settings = o.settings; lastSnap = snapNow(); save(true, true); SEL.clear(); renderAll();
+}
+function undoShared(cur, old, kind) {
+  const me = SH().user;
+  const personal = (x) => (kind === 'tasks' ? x.private : kind === 'links' ? !x.common : false);
+  const curById = new Map(cur.map((x) => [x.id, x]));
+  const oldById = new Map(old.map((x) => [x.id, x]));
+  const out = [];
+  for (const c of cur) {
+    const o2 = oldById.get(c.id);
+    if (personal(c) && (!o2 || personal(o2))) { if (o2) out.push(o2); else if (!c._cu || c._cu !== me) out.push(c); continue; }
+    if (!o2) { if (c._u === me && c._cu === me) continue; out.push(c); continue; } // créé par moi → annulé
+    out.push(c._u === me ? { ...o2, _rev: c._rev } : c);
+  }
+  for (const o2 of old) if (!curById.has(o2.id) && (personal(o2) || isMgr())) out.push(o2);
+  return out;
+}
 function undo() {
   if (saveT) { clearTimeout(saveT); saveT = null; recordUndo(); }
   if (!UNDO.length) return toast('Rien à annuler');
@@ -38,7 +62,11 @@ function redo() {
 // Données reçues du processus principal (synchro Outlook, ajout rapide, widget, rappel…).
 // Si une modification locale n'est pas encore enregistrée, on la conserve et on ajoute seulement les nouveautés.
 function receiveData(d) {
+  if (D) D.shared = d.shared;
   if (pendingSave) {
+    if (d.shared && d.shared.enabled) { // version partagée : ajoute les nouveautés venues de l'équipe
+      for (const k of ['links', 'docs', 'contacts', 'absences']) { const ids = new Set((D[k] || []).map((x) => x.id)); (d[k] || []).forEach((x) => { if (!ids.has(x.id)) (D[k] = D[k] || []).push(x); }); }
+    }
     D.meetings = d.meetings;
     D.settings.outlook.lastSync = d.settings.outlook.lastSync;
     D.settings.outlook.lastError = d.settings.outlook.lastError;
@@ -48,6 +76,101 @@ function receiveData(d) {
   if (!drag) renderAll();
 }
 function commit() { syncParents(); save(); renderAll(); }
+
+// ============================================================ Version partagée (équipe)
+const SH = () => (D && D.shared) || {};
+const SHM = () => !!SH().enabled;
+const isMineT = (t) => U.isMine(t, D.settings, SH());
+const isMgr = () => !SHM() || !!SH().isManager;
+const ownRecent = (o) => SHM() && o && o._cu === SH().user && Date.now() - Date.parse(o._cat || 0) < 10 * 60000;
+/** Droit de suppression (version partagée : responsables, ou auteur pendant 10 min, ou sa propre absence). */
+function canDelete(o, kind) {
+  if (!SHM() || isMgr() || !o) return true;
+  if (kind === 'tasks' && o.private) return true;
+  if (kind === 'links' && !o.common) return true;
+  if (kind === 'absences' && o.member && o.member === D.settings.me) return true;
+  return ownRecent(o);
+}
+const canArchive = (t) => !SHM() || !!t.private || isMgr();
+const NO_RIGHT = 'Réservé aux responsables de l\'équipe';
+function inScope(t, scope) {
+  if (scope === 'mine') return isMineT(t);
+  if (scope === 'mails') return !!(t.mailId || t.source === 'mail');
+  if (scope === 'team') return !SHM() || !t.private;
+  return true;
+}
+const TASK_SCOPE = () => (currentView === 'mytasks' ? 'mine' : currentView === 'mails' ? 'mails' : SHM() ? 'team' : 'all');
+const VSCOPE = (v) => (SHM() ? ((D.settings.scopes || {})[v] || 'team') : 'all');
+const SCOPE_VIEWS = ['kanban', 'calendar', 'gantt', 'stats'];
+function renderScopeSel(v) {
+  let sel = $('#view-' + v + ' .scope-sel');
+  if (!sel) {
+    sel = document.createElement('select'); sel.className = 'scope-sel'; sel.dataset.sv = v;
+    sel.title = 'Tâches affichées';
+    $('#view-' + v + ' .view-head h1').after(sel);
+    sel.onchange = () => { D.settings.scopes = { ...(D.settings.scopes || {}), [v]: sel.value }; save(); renderView(); };
+  }
+  sel.hidden = !SHM();
+  const cur = VSCOPE(v);
+  sel.innerHTML = [['team', '👥 Tâches d\'équipe'], ['mine', '👤 Mes tâches'], ['all', '👥 + 🔒 Équipe et privées']].map(([k, l]) => `<option value="${k}" ${cur === k ? 'selected' : ''}>${l}</option>`).join('');
+}
+const fmtWhen = (iso) => (iso ? new Date(iso).toLocaleString('fr-FR', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '');
+function whoMeta(o) {
+  if (!SHM() || !o || !o._cby) return '';
+  return `Créé par ${U.esc(o._cby)}${o._cat ? ' le ' + fmtWhen(o._cat) : ''}${o._by && o._at && o._at !== o._cat ? ` · modifié par ${U.esc(o._by)} le ${fmtWhen(o._at)}` : ''}`;
+}
+function renderShStatus() {
+  const b = $('#sh-status'); const s = SH();
+  b.hidden = !s.enabled; if (!s.enabled) return;
+  b.className = 'sh-status' + (s.online ? '' : ' off');
+  b.innerHTML = `<span class="dot"></span>${s.online ? 'Équipe connectée' : 'Dossier commun injoignable'}${s.pending ? ` · ${s.pending} en attente` : ''}<small>${U.esc(s.name || s.user || '')}${s.isManager && s.managers ? ' · responsable' : ''}${s.lastSync ? ' · ' + new Date(s.lastSync).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : ''}</small>`;
+  b.title = s.online ? `Dossier commun : ${s.folder}\nCliquer pour synchroniser maintenant` : `Hors ligne : vos modifications sont gardées et seront envoyées au retour du réseau.\n${s.error || ''}`;
+}
+$('#sh-status').onclick = async () => { const s = await api.shared.sync(); D.shared = s; renderShStatus(); toast(s.online ? '⟳ Synchronisé avec le dossier commun' : 'Dossier commun injoignable : ' + (s.error || ''), s.online ? 'ok' : 'err'); };
+api.shared.onStatus((s) => { if (D) { D.shared = s; renderShStatus(); } });
+api.shared.onNotice((list) => (list || []).forEach((n) => toast((n.type === 'conflit' ? '⚠ ' : n.type === 'refus' ? '🔒 ' : '') + n.text, n.type === 'refus' || n.type === 'erreur' ? 'err' : '')));
+function buildNav() {
+  const sh = SHM();
+  $$('#sidebar [data-sh]').forEach((e) => { e.hidden = !sh; });
+  $('.nav[data-view="tasks"] .lbl').textContent = sh ? 'Tâches d\'équipe' : 'Tâches';
+  $('.nav[data-view="tasks"] [data-ico]').textContent = sh ? '👥' : '✔';
+  const isMail = (t) => t.mailId || t.source === 'mail';
+  const fl = (D.settings.outlook || {}).flagged || {};
+  $('.nav[data-view="mails"]').hidden = !fl.enabled && !D.tasks.some((t) => isMail(t) && !t.archived);
+  $('#nav-mails').textContent = D.tasks.filter((t) => isMail(t) && !t.archived && !t.done).length || '';
+  $('#nav-mails').style.background = 'var(--accent)';
+  $('.nav[data-view="meetings"]').hidden = !(D.settings.outlook || {}).enabled && !(D.meetings || []).length;
+  $('.nav[data-view="absences"]').hidden = !sh && !team().length;
+  renderShStatus();
+}
+async function showHistory(filter, title) {
+  const list = await api.shared.history(filter || {});
+  openModal({
+    title: title || '🕘 Historique des modifications', wide: true,
+    body: list.length ? `<div class="hist">${list.map((e) => `<div><small>${fmtWhen(e.at)}</small><b>${U.esc(e.name || e.user)}</b><span>${U.esc(e.action)} ${e.kind && e.kind !== 'settings' ? `<small>(${U.esc({ tasks: 'tâche', links: 'lien', docs: 'document', contacts: 'contact', absences: 'absence' }[e.kind] || e.kind)})</small>` : ''} « ${U.esc(e.title || '')} »${e.fields && e.fields.filter((f) => !FIELD_SKIP.includes(f)).length ? ` <small>— ${U.esc(e.fields.filter((f) => !FIELD_SKIP.includes(f)).map(fieldLabel).join(', '))}</small>` : ''}</span></div>`).join('')}</div>` : '<div class="empty">Aucune modification enregistrée sur les 3 derniers mois.</div>',
+    footer: '<div class="spacer"></div><button class="btn" data-close>Fermer</button>'
+  });
+}
+const FIELD_FR = { title: 'intitulé', description: 'description', deadline: 'échéance', start: 'début', progress: 'avancement', done: 'statut', assignees: 'attribution', theme: 'thème', priority: 'priorité', steps: 'étapes', notes: 'notes', attachments: 'pièces jointes', tags: 'étiquettes', parentId: 'tâche parente', archived: 'archivage', recur: 'récurrence', name: 'nom', target: 'cible', file: 'fichier', url: 'lien', from: 'du', to: 'au', type: 'type', member: 'personne', team: 'équipe', hierarchy: 'hiérarchie', groups: 'groupes', themes: 'thèmes' };
+const FIELD_SKIP = ['archivedAt', 'doneAt', 'progressBefore', 'autoDone', 'stage', 'seriesId', 'recurIndex', 'label', 'createdAt'];
+const fieldLabel = (k) => FIELD_FR[k] || k;
+async function showTrash() {
+  const list = await api.shared.trash();
+  const K = { tasks: '✔ Tâche', links: '🔗 Lien', docs: '📑 Document', contacts: '📇 Contact', absences: '🌴 Absence' };
+  openModal({
+    title: '🗑 Corbeille de l\'équipe', wide: true,
+    body: list.length ? `<div class="hist" id="trash-l">${list.map((t) => `<div data-f="${U.esc(t.file)}" style="grid-template-columns:120px minmax(0,1fr) 170px 190px"><small>${K[t.kind] || t.kind}</small><b>${U.esc(t.title)}</b><small>${U.esc(t.deletedBy || '')} · ${fmtWhen(t.deletedAt)}</small><span><button class="btn small" data-tr="restore">↩ Restaurer</button> <button class="btn small danger" data-tr="purge">Supprimer</button></span></div>`).join('')}</div>` : '<div class="empty"><div class="big">🗑</div>La corbeille est vide.</div>',
+    footer: '<div class="spacer"></div><button class="btn" data-close>Fermer</button>',
+    onMount: (m) => m.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-tr]'); if (!b) return;
+      const row = b.closest('[data-f]');
+      if (b.dataset.tr === 'purge' && !(await confirmBox('Supprimer définitivement cet élément de la corbeille ?', 'Supprimer', true))) return;
+      const r = b.dataset.tr === 'restore' ? await api.shared.restore(row.dataset.f) : await api.shared.purge(row.dataset.f);
+      if (!r.ok) return toast(r.error || 'Échec', 'err');
+      row.remove(); toast(b.dataset.tr === 'restore' ? '↩ Élément restauré' : 'Supprimé définitivement', 'ok');
+    })
+  });
+}
 
 // ============================================================ Outils UI
 function toast(msg, kind) {
@@ -79,7 +202,7 @@ document.addEventListener('keydown', (e) => {
   if (!inField && !$('#modal-bg').classList.contains('open')) {
     if (e.ctrlKey && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
     if (e.ctrlKey && (e.key.toLowerCase() === 'y' || (e.shiftKey && e.key.toLowerCase() === 'z'))) { e.preventDefault(); redo(); }
-    if (e.ctrlKey && e.key.toLowerCase() === 'a' && (currentView === 'tasks' || currentView === 'myday')) { e.preventDefault(); $$('#view-' + currentView + ' .task-row').forEach((r) => SEL.add(r.dataset.id)); renderView(); }
+    if (e.ctrlKey && e.key.toLowerCase() === 'a' && ['tasks', 'mytasks', 'mails', 'myday'].includes(currentView)) { e.preventDefault(); $$('#view-' + VSEC() + ' .task-row').forEach((r) => SEL.add(r.dataset.id)); renderView(); }
     if (e.key === 'Escape' && SEL.size) { SEL.clear(); renderView(); }
     if (e.key === 'Delete' && SEL.size) deleteTasks(selTasks()).then((ok) => { if (ok) SEL.clear(); renderView(); });
   }
@@ -184,24 +307,30 @@ document.addEventListener('mousemove', (e) => {
 });
 
 // ============================================================ Navigation
-const VIEWS = { tasks: () => renderTasks(), myday: () => renderMyDay(), kanban: () => renderKanban(), calendar: () => renderCalendar(), gantt: () => renderGantt(), links: () => renderLinks(), docs: () => renderDocs(), archives: () => renderArchives(), stats: () => renderStats(), config: () => renderConfig() };
+const VIEWS = { tasks: () => renderTasks(), mytasks: () => renderTasks(), mails: () => renderTasks(), mylinks: () => renderLinks(), meetings: () => renderMeetings(), absences: () => renderAbsences(), myday: () => renderMyDay(), kanban: () => renderKanban(), calendar: () => renderCalendar(), gantt: () => renderGantt(), links: () => renderLinks(), docs: () => renderDocs(), archives: () => renderArchives(), stats: () => renderStats(), config: () => renderConfig() };
+const VSEC = () => ({ mytasks: 'tasks', mails: 'tasks', mylinks: 'links' }[currentView] || currentView);
 function setView(v) {
   if (!VIEWS[v]) v = 'tasks';
   currentView = v;
   $$('.nav').forEach((n) => n.classList.toggle('active', n.dataset.view === v));
-  $$('.view').forEach((s) => s.classList.toggle('active', s.id === 'view-' + v));
+  const sec = { mytasks: 'tasks', mails: 'tasks', mylinks: 'links' }[v] || v;
+  $$('.view').forEach((s) => s.classList.toggle('active', s.id === 'view-' + sec));
+  if (sec !== v || v === 'tasks' || v === 'links') { SEL.clear(); }
   tip.hidden = true; hideCtx(); look.hidden = true;
+  if (typeof lvPop !== 'undefined') lvPop.hidden = true;
   renderView();
+  if (v === 'absences') scrollAbsToToday();
 }
 $$('.nav[data-view]').forEach((n) => n.addEventListener('click', () => setView(n.dataset.view)));
 $('#nav-help').onclick = () => api.openHelp(HELP_PAGE());
-const HELP_PAGE = () => ($('#modal-bg').classList.contains('open') ? 'fiche' : ({ tasks: 'taches', myday: 'ma-journee', kanban: 'kanban', calendar: 'calendrier', gantt: 'gantt', links: 'liens', docs: 'documents', stats: 'statistiques', archives: 'archives', config: 'configuration' })[currentView] || 'accueil');
+const HELP_PAGE = () => ($('#modal-bg').classList.contains('open') ? 'fiche' : ({ tasks: 'taches', mytasks: 'partage', mails: 'outlook', mylinks: 'liens', meetings: 'outlook', absences: 'absences', myday: 'ma-journee', kanban: 'kanban', calendar: 'calendrier', gantt: 'gantt', links: 'liens', docs: 'documents', stats: 'statistiques', archives: 'archives', config: 'configuration' })[currentView] || 'accueil');
 
 function renderAll() {
-  U.applyAppearance(D.settings); applyLinksTitle();
+  U.applyAppearance(D.settings); buildNav(); applyLinksTitle();
   const live = D.tasks.filter((t) => !t.archived && !t.done);
-  const late = live.filter((t) => U.status(t) === 'late').length;
+  const late = live.filter((t) => U.status(t) === 'late' && inScope(t, SHM() ? 'team' : 'all')).length;
   $('#nav-late').textContent = late || '';
+  $('#nav-mine').textContent = live.filter((t) => U.status(t) === 'late' && isMineT(t)).length || '';
   const today = U.iso(new Date());
   $('#nav-myday').textContent = live.filter((t) => t.myDay === today).length || '';
   $('#nav-myday').style.background = 'var(--accent)';
@@ -244,8 +373,10 @@ async function setDone(t, done, keepProgress) {
   }
   commit();
 }
-function archiveTask(t) { const now = new Date().toISOString(); t.archived = true; t.archivedAt = now; kidsOf(t).forEach((k) => { k.archived = true; k.archivedAt = now; }); }
+function archiveTask(t) { if (!canArchive(t)) { toast(NO_RIGHT + ' : archivage de « ' + t.title + ' »', 'err'); return false; } const now = new Date().toISOString(); t.archived = true; t.archivedAt = now; kidsOf(t).forEach((k) => { k.archived = true; k.archivedAt = now; }); }
 async function deleteTasks(list) {
+  const refused = list.filter((t) => !canDelete(t, 'tasks'));
+  if (refused.length) { toast(`${NO_RIGHT} : suppression de ${refused.length > 1 ? refused.length + ' tâches' : '« ' + refused[0].title + ' »'}`, 'err'); list = list.filter((t) => canDelete(t, 'tasks')); }
   if (!list.length) return false;
   const txt = list.length === 1 ? `Supprimer définitivement « ${U.esc(list[0].title)} » ?` : `Supprimer définitivement ${list.length} tâches ?`;
   if (!(await confirmBox(txt + '<br><small style="color:var(--muted)">Ctrl+Z permet d\'annuler.</small>', 'Supprimer', true))) return false;
@@ -328,13 +459,15 @@ function personMatch(t, sel) {
   const a = t.assignees || [];
   if (sel === '__none') return !a.length;
   if (sel === '__hier') return a.some((id) => hierIds().includes(id));
-  if (sel === '__me') return !!D.settings.me && a.includes(D.settings.me);
-  return a.includes(sel);
+  if (sel === '__me') return !!D.settings.me && U.concerns(D.settings, t, D.settings.me);
+  if (U.isGroupId(sel)) return a.includes(sel);
+  return U.concerns(D.settings, t, sel);
 }
 function personOptions(sel, allLabel) {
   const me = U.memberOf(D.settings, D.settings.me);
   return `<option value="">${allLabel || '👥 Toute l\'équipe'}</option>${me ? `<option value="__me" ${sel === '__me' ? 'selected' : ''}>👤 Mes tâches (${U.esc(me.name)})</option>` : ''}<option value="__none" ${sel === '__none' ? 'selected' : ''}>— Non attribuées —</option>` +
     activeTeam().map((m) => `<option value="${m.id}" ${sel === m.id ? 'selected' : ''}>${U.esc(m.name)}${m.role ? ' · ' + U.esc(m.role) : ''}</option>`).join('') +
+    (U.groups(D.settings).length ? `<optgroup label="👥 Groupes">${U.groups(D.settings).map((g) => `<option value="${g.id}" ${sel === g.id ? 'selected' : ''}>👥 ${U.esc(g.name)}</option>`).join('')}</optgroup>` : '') +
     (hier().length ? `<optgroup label="🏛 Hiérarchie"><option value="__hier" ${sel === '__hier' ? 'selected' : ''}>🏛 Toute la hiérarchie</option>${hier().map((h) => `<option value="${h.id}" ${sel === h.id ? 'selected' : ''}>${U.esc(h.level ? h.level + ' · ' : '')}${U.esc(h.name)}</option>`).join('')}</optgroup>` : '');
 }
 
@@ -370,7 +503,10 @@ function sortTasks(list) {
 
 function renderTasks() {
   const soon = D.settings.general.soonDays;
-  const live = D.tasks.filter((t) => !t.archived);
+  const scope = TASK_SCOPE();
+  $('#view-tasks h1').textContent = { mine: 'Mes tâches', mails: 'Mails à traiter', team: 'Tâches d\'équipe', all: 'Tâches' }[scope];
+  $('#btn-archive-done').hidden = SHM() && !isMgr() && scope !== 'mails';
+  const live = D.tasks.filter((t) => !t.archived && inScope(t, scope));
   const active = live.filter((t) => !t.done);
   const cnt = {
     all: active.length,
@@ -387,7 +523,8 @@ function renderTasks() {
   $('#task-theme-filter').innerHTML = themeOptions(TF.theme, true, 'Tous les thèmes');
   $('#task-tag-filter').innerHTML = '<option value="">Toutes les étiquettes</option>' + allTags().map((g) => `<option value="${U.esc(g)}" ${TF.tag === g ? 'selected' : ''}>@${U.esc(g)}</option>`).join('');
   $('#task-person-filter').innerHTML = personOptions(TF.person);
-  $('#task-person-filter').hidden = !team().length && !hier().length;
+  $('#task-person-filter').hidden = (!team().length && !hier().length) || scope === 'mine' || scope === 'mails';
+  if (scope === 'mine' || scope === 'mails') TF.person = '';
   $('#task-prio-filter').innerHTML = '<option value="">Toutes priorités</option>' + PRIO.slice().reverse().map((p) => `<option value="${p.v}" ${TF.prio !== '' && +TF.prio === p.v ? 'selected' : ''}>${p.v ? '⚑ ' : ''}${p.l}</option>`).join('');
   const sf = D.settings.savedFilters || [];
   $('#task-saved').innerHTML = `<option value="">🔍 Filtres enregistrés${sf.length ? ` (${sf.length})` : ''}</option>` + sf.map((f) => `<option value="${f.id}">${U.esc(f.name)}</option>`).join('') + '<option value="__save">💾 Enregistrer le filtre actuel…</option>';
@@ -439,6 +576,7 @@ function taskRow(t, opts) {
     t.milestone ? '<span class="ic" title="Jalon">◆</span>' : '',
     t.recur && t.recur.enabled ? `<span class="ic" title="Récurrente : ${U.esc(U.recurLabel(t.recur))}">🔁</span>` : '',
     t.myDay === TODAY() ? '<span class="ic" title="Dans « Ma journée »">☀</span>' : '',
+    SHM() && t.private ? '<span class="ic priv-ic" title="Tâche privée : visible seulement par vous">🔒</span>' : '',
     t.mailId ? '<span class="ic link-ic" data-act="mail" title="Ouvrir le mail dans Outlook">📧</span>' : '',
     t.noteAssoc ? (() => { const n = noteTaskOf(t); return `<span class="ic note-ic ${n && n.done ? 'ok' : ''}" title="Note associée${n ? (n.done ? ' : rédigée ✔' : ' : en attente (' + U.leftLabel(U.leftOf(n)) + ')') : ''}">📝${n && n.done ? '✔' : ''}</span>`; })() : '',
     t.noteFor ? '<span class="ic" title="Note associée destinée à la hiérarchie">🏛📝</span>' : '',
@@ -460,8 +598,8 @@ function taskRow(t, opts) {
       <button class="icon-btn ${t.myDay === TODAY() ? 'on' : ''}" data-act="myday" title="${t.myDay === TODAY() ? 'Retirer de' : 'Ajouter à'} « Ma journée »">☀</button>
       ${t.noteFor ? '<span class="icon-btn" style="visibility:hidden">📝</span>' : `<button class="icon-btn ${t.noteAssoc ? 'on note-on' : ''}" data-act="note" title="${t.noteAssoc ? 'Note associée cochée (cliquer pour décocher)' : 'Cocher « Note associée » : crée une sous-tâche pour la hiérarchie'}">📝</button>`}
       <button class="icon-btn" data-act="edit" title="Modifier">✎</button>
-      <button class="icon-btn" data-act="archive" title="Archiver">🗄</button>
-      <button class="icon-btn" data-act="delete" title="Supprimer">🗑</button>
+      ${canArchive(t) ? '<button class="icon-btn" data-act="archive" title="Archiver">🗄</button>' : ''}
+      ${canDelete(t, 'tasks') ? '<button class="icon-btn" data-act="delete" title="Supprimer">🗑</button>' : ''}
     </div></div>${stepsHtml}`;
 }
 
@@ -491,7 +629,7 @@ function bindTaskList(box) {
     else if (act === 'mail') { const r = await api.openMail(t.mailId); if (!r.ok) toast('Impossible d\'ouvrir le mail : ' + r.error, 'err'); }
     else if (act === 'myday') { t.myDay = t.myDay === TODAY() ? '' : TODAY(); commit(); }
     else if (act === 'note') { if (await applyNote(t, !t.noteAssoc)) commit(); }
-    else if (act === 'archive') { archiveTask(t); commit(); toast('Tâche archivée (Ctrl+Z pour annuler)', 'ok'); }
+    else if (act === 'archive') { if (archiveTask(t) !== false) { commit(); toast('Tâche archivée (Ctrl+Z pour annuler)', 'ok'); } }
     else if (act === 'delete') deleteTasks([t]);
   });
   box.addEventListener('input', (e) => {
@@ -534,7 +672,9 @@ function renderBulkBar() {
   $('#bulk-theme').innerHTML = '<option value="">Thème…</option>' + themeOptions('', true, '— Aucun thème —', true).replace('<option value="">— Aucun thème —', '<option value="__none">— Aucun thème —');
   $('#bulk-prio').innerHTML = '<option value="">Priorité…</option>' + PRIO.map((p) => `<option value="${p.v}">${p.l}</option>`).join('');
   $('#bulk-who').hidden = !team().length && !hier().length;
-  $('#bulk-who').innerHTML = '<option value="">👥 Attribuer…</option>' + activeTeam().map((m) => `<option value="+${m.id}">＋ ${U.esc(m.name)}</option>`).join('') + (hier().length ? '<option value="+__hier">＋ 🏛 Hiérarchie</option><option value="-__hier">− retirer la hiérarchie</option>' : '') + activeTeam().map((m) => `<option value="-${m.id}">− retirer ${U.esc(m.name)}</option>`).join('') + '<option value="__clear">— Retirer toutes les attributions —</option>';
+  $('#bulk [data-b="archive"]').hidden = SHM() && !isMgr() && selTasks().some((t) => !t.private);
+  $('#bulk [data-b="delete"]').hidden = SHM() && !isMgr() && selTasks().some((t) => !canDelete(t, 'tasks'));
+  $('#bulk-who').innerHTML = '<option value="">👥 Attribuer…</option>' + activeTeam().map((m) => `<option value="+${m.id}">＋ ${U.esc(m.name)}</option>`).join('') + U.groups(D.settings).map((g) => `<option value="+${g.id}">＋ 👥 ${U.esc(g.name)}</option>`).join('') + (SHM() ? '<option value="__priv">🔒 Rendre privée(s)</option><option value="__share">👥 Partager avec l\'équipe</option>' : '') + (hier().length ? '<option value="+__hier">＋ 🏛 Hiérarchie</option><option value="-__hier">− retirer la hiérarchie</option>' : '') + activeTeam().map((m) => `<option value="-${m.id}">− retirer ${U.esc(m.name)}</option>`).join('') + '<option value="__clear">— Retirer toutes les attributions —</option>';
 }
 const selTasks = () => D.tasks.filter((t) => SEL.has(t.id));
 $('#bulk').addEventListener('click', async (e) => {
@@ -549,9 +689,9 @@ $('#bulk').addEventListener('click', async (e) => {
       list.forEach((t) => { if (t.start) t.start = shiftDate(t.start, n); if (t.deadline) t.deadline = shiftDate(t.deadline, n); });
       toast(`Échéances décalées de ${n > 0 ? '+' : ''}${n} jour(s)`, 'ok'); break;
     }
-    case 'archive': list.forEach(archiveTask); toast(list.length + ' tâche(s) archivée(s)', 'ok'); SEL.clear(); break;
+    case 'archive': { const ok = list.filter(canArchive); if (ok.length < list.length) toast(NO_RIGHT + ' : ' + (list.length - ok.length) + ' tâche(s) non archivée(s)', 'err'); ok.forEach(archiveTask); if (ok.length) toast(ok.length + ' tâche(s) archivée(s)', 'ok'); SEL.clear(); break; }
     case 'delete': if (await deleteTasks(list)) SEL.clear(); return renderView();
-    case 'all': $$('#view-' + currentView + ' .task-row').forEach((r) => SEL.add(r.dataset.id)); return renderView();
+    case 'all': $$('#view-' + VSEC() + ' .task-row').forEach((r) => SEL.add(r.dataset.id)); return renderView();
     case 'none': SEL.clear(); return renderView();
     default: return;
   }
@@ -564,6 +704,7 @@ $('#bulk').addEventListener('change', (e) => {
   if (e.target.id === 'bulk-prio') list.forEach((t) => { t.priority = +v; });
   if (e.target.id === 'bulk-who') list.forEach((t) => {
     const a = new Set(t.assignees || []);
+    if (v === '__priv' || v === '__share') { if (v === '__priv') t.private = true; else delete t.private; return; }
     if (v === '__clear') a.clear();
     else if (v.slice(1) === '__hier') hierIds().forEach((h) => (v[0] === '+' ? a.add(h) : a.delete(h)));
     else if (v[0] === '+') a.add(v.slice(1)); else a.delete(v.slice(1));
@@ -599,7 +740,7 @@ quick.addEventListener('keydown', (e) => {
   if (e.key !== 'Enter') return;
   const r = quickPreview(); if (!r.title) return;
   if (r.unknownPeople.length) toast(`Personne inconnue : ${r.unknownPeople.join(', ')} — ajoutez-la dans Configuration → Équipe`, 'err');
-  const t = { id: U.uid(), title: r.title, description: '', theme: r.theme || TF.theme || '', priority: r.priority, tags: [...r.tags], assignees: r.assignees.length ? r.assignees : (TF.person && TF.person[0] !== '_' ? [TF.person] : TF.person === '__me' && D.settings.me ? [D.settings.me] : []), start: TODAY(), deadline: r.deadline || '', progress: 0, done: false, archived: false, createdAt: new Date().toISOString(), source: 'manuel' };
+  const t = { id: U.uid(), title: r.title, description: '', theme: r.theme || TF.theme || '', priority: r.priority, tags: [...r.tags], assignees: r.assignees.length ? r.assignees : (TF.person && TF.person[0] !== '_' ? [TF.person] : (TF.person === '__me' || currentView === 'mytasks') && D.settings.me ? [D.settings.me] : []), ...(SHM() && ((D.settings.shared || {}).privateDefault || currentView === 'mails') ? { private: true } : {}), start: TODAY(), deadline: r.deadline || '', progress: 0, done: false, archived: false, createdAt: new Date().toISOString(), source: 'manuel' };
   if (!r.theme && r.themeName) { const th = { id: 'th-' + U.uid(), name: r.themeName, color: PALETTE[D.settings.themes.length % PALETTE.length] }; D.settings.themes.push(th); t.theme = th.id; toast(`🏷 Nouveau thème « ${r.themeName} » créé`, 'ok'); }
   if (t.deadline && t.deadline.slice(0, 10) < t.start) t.start = t.deadline.slice(0, 10);
   if (r.recur) { t.recur = r.recur; t.recurIndex = 0; t.start = r.deadline.slice(0, 10); }
@@ -629,7 +770,7 @@ $('#task-saved').onchange = async (e) => {
   if (f) { Object.assign(TF, { person: '' }, f.f); $('#task-search').value = TF.q || ''; renderTasks(); toast('Filtre « ' + f.name + ' » appliqué'); }
 };
 $('#btn-archive-done').onclick = async () => {
-  const done = D.tasks.filter((t) => t.done && !t.archived);
+  const done = D.tasks.filter((t) => t.done && !t.archived && inScope(t, TASK_SCOPE()) && canArchive(t));
   if (!done.length) return toast('Aucune tâche terminée à archiver');
   if (!(await confirmBox(`Archiver ${done.length} tâche(s) terminée(s) ?`, 'Archiver'))) return;
   done.forEach(archiveTask);
@@ -686,6 +827,10 @@ function openTemplateMenu(anchor) {
 // ============================================================ Fiche tâche
 const clone = (o) => JSON.parse(JSON.stringify(o));
 function newTaskBase(preset) {
+  const extra = {};
+  if (SHM() && ((D.settings.shared || {}).privateDefault || currentView === 'mails')) extra.private = true;
+  if (currentView === 'mytasks' && D.settings.me && !(preset && preset.assignees)) extra.assignees = [D.settings.me];
+  preset = { ...extra, ...(preset || {}) };
   return { id: U.uid(), title: '', description: '', theme: TF.theme || (D.settings.themes[0] || {}).id || '', priority: 0, tags: [], steps: [], reminders: [], attachments: [], notes: [], start: TODAY(), deadline: U.iso(U.addDays(new Date(), 7)), progress: 0, done: false, archived: false, createdAt: new Date().toISOString(), source: 'manuel', ...(preset || {}) };
 }
 const PRESET_OF = (r) => {
@@ -728,7 +873,7 @@ function editTask(t, preset) {
           <label class="field"><span>Priorité</span><select id="f-prio">${PRIO.map((p) => `<option value="${p.v}" ${(x.priority || 0) === p.v ? 'selected' : ''}>${p.v ? '⚑ ' : ''}${p.l}</option>`).join('')}</select></label>
           <label class="field"><span>Étiquettes</span><input type="text" id="f-tags" list="f-taglist" value="${U.esc((x.tags || []).join(', '))}" placeholder="client, urgent…"><datalist id="f-taglist">${allTags().map((g) => `<option value="${U.esc(g)}">`).join('')}</datalist></label>
         </div>
-        <div class="field"><span>👥 Attribuée à</span><div class="who-pick" id="f-who">${activeTeam().length || hier().length ? activeTeam().map((mb) => `<button type="button" class="whob ${x.assignees.includes(mb.id) ? 'on' : ''}" data-mid="${mb.id}" title="${U.esc(mb.role || '')}">${U.avatar(mb, 20)} ${U.esc(mb.name)}</button>`).join('') + (hier().length ? `<span class="who-sep"></span><button type="button" class="whob hgrp ${hierIds().every((h) => x.assignees.includes(h)) ? 'on' : ''}" data-hgroup title="Attribuer à toute la hiérarchie">🏛 Hiérarchie</button>${hier().map((h) => `<button type="button" class="whob ${x.assignees.includes(h.id) ? 'on' : ''}" data-mid="${h.id}" title="${U.esc((h.level || '') + ' ' + (h.role || ''))}">${U.avatar(h, 20)} ${U.esc(h.name)}</button>`).join('')}` : '') : '<span class="status-line" style="margin:0">Aucune équipe définie — <a href="#" id="f-team">composer l\'équipe dans la Configuration</a></span>'}</div></div>
+        <div class="field"><span>👥 Attribuée à</span><div class="who-pick" id="f-who">${activeTeam().length || hier().length ? activeTeam().map((mb) => `<button type="button" class="whob ${x.assignees.includes(mb.id) ? 'on' : ''}" data-mid="${mb.id}" title="${U.esc(mb.role || '')}">${U.avatar(mb, 20)} ${U.esc(mb.name)}</button>`).join('') + (hier().length ? `<span class="who-sep"></span><button type="button" class="whob hgrp ${hierIds().every((h) => x.assignees.includes(h)) ? 'on' : ''}" data-hgroup title="Attribuer à toute la hiérarchie">🏛 Hiérarchie</button>${hier().map((h) => `<button type="button" class="whob ${x.assignees.includes(h.id) ? 'on' : ''}" data-mid="${h.id}" title="${U.esc((h.level || '') + ' ' + (h.role || ''))}">${U.avatar(h, 20)} ${U.esc(h.name)}</button>`).join('')}` : '') + (U.groups(D.settings).length ? `<span class="who-sep"></span>${U.groups(D.settings).map((g) => `<button type="button" class="whob grp ${x.assignees.includes(g.id) ? 'on' : ''}" data-mid="${g.id}" style="--c:${g.color || '#64748b'}" title="Groupe : ${U.esc(U.groupMembers(D.settings, g.id).map((mm) => mm.name).join(', '))}">👥 ${U.esc(g.name)}</button>`).join('')}` : '') : '<span class="status-line" style="margin:0">Aucune équipe définie — <a href="#" id="f-team">composer l\'équipe dans la Configuration</a></span>'}</div><div class="who-ab" id="f-whoab"></div></div>
         ${canBeChild && parentChoices.length ? `<label class="field"><span>🧩 Sous-tâche de</span><select id="f-parent"><option value="">— Aucune : c'est une tâche principale —</option>${parentChoices.map((p) => `<option value="${p.id}" ${x.parentId === p.id ? 'selected' : ''}>${U.esc(p.title)}</option>`).join('')}</select></label>` : ''}
         <label class="field"><span>Avancement : <b id="f-pv">${x.progress || 0}%</b> <small id="f-pauto" style="color:var(--muted)"></small></span><input type="range" id="f-prog" min="0" max="100" step="5" value="${x.progress || 0}" style="accent-color:var(--accent)"></label>
         <div class="field"><span>Couleur et aspect de la barre (Gantt)</span><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><label class="chk"><input type="checkbox" id="f-cc" ${x.color ? 'checked' : ''}> Couleur personnalisée</label><input type="color" id="f-color" value="${x.color || colorOf(x.theme)}" class="color-in"><select id="f-bstyle"><option value="">Aspect par défaut</option>${BAR_STYLES.map(([k, l]) => `<option value="${k}" ${x.barStyle === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div></div>
@@ -737,13 +882,15 @@ function editTask(t, preset) {
           <label class="chk"><input type="checkbox" id="f-myday" ${x.myDay === TODAY() ? 'checked' : ''}> ☀ Ma journée</label>
           ${x.noteFor ? '<span class="chk" style="color:var(--muted)">🏛📝 Note pour la hiérarchie</span>' : `<label class="chk" title="Crée une sous-tâche « ${U.esc(NA().title)} » attribuée au groupe hiérarchie"><input type="checkbox" id="f-note" ${x.noteAssoc ? 'checked' : ''}> 📝 Note associée</label>`}
           <label class="chk"><input type="checkbox" id="f-done" ${x.done ? 'checked' : ''}> ✔ Terminée</label>
+          ${SHM() ? `<label class="chk" title="Une tâche privée reste dans votre espace personnel : l'équipe ne la voit pas"><input type="checkbox" id="f-priv" ${x.private ? 'checked' : ''} ${x.mailId ? 'disabled' : ''}> 🔒 Privée</label>` : ''}
         </div>
+        ${!isNew && whoMeta(t) ? `<div class="meta-line">${whoMeta(t)}</div>` : ''}
       </div>
       <div class="tf-right">
         <div class="tabs" id="f-tabs"></div>
         <div class="tab-body" id="f-tab"></div>
       </div></div>`,
-    footer: `${isNew ? '' : '<button class="btn danger" id="f-del">Supprimer</button><button class="btn" id="f-arch">Archiver</button>'}${x.mailId ? '<button class="btn" id="f-mail">📧 Ouvrir le mail</button>' : ''}<button class="btn" id="f-tpl" title="Réutiliser cette tâche comme modèle">🧩 Enregistrer comme modèle</button><div class="spacer"></div><button class="btn" data-close>Annuler</button><button class="btn primary" id="f-ok">${isNew ? 'Créer' : 'Enregistrer'}</button>`
+    footer: `${isNew ? '' : `${canDelete(t, 'tasks') ? '<button class="btn danger" id="f-del">Supprimer</button>' : ''}${canArchive(t) ? '<button class="btn" id="f-arch">Archiver</button>' : ''}${SHM() && !t.private ? '<button class="btn" id="f-hist" title="Qui a modifié cette tâche et quand">🕘 Historique</button>' : ''}`}${x.mailId ? '<button class="btn" id="f-mail">📧 Ouvrir le mail</button>' : ''}<button class="btn" id="f-tpl" title="Réutiliser cette tâche comme modèle">🧩 Enregistrer comme modèle</button><div class="spacer"></div><button class="btn" data-close>Annuler</button><button class="btn primary" id="f-ok">${isNew ? 'Créer' : 'Enregistrer'}</button>`
   });
 
   $('#f-who', m).addEventListener('click', (e) => {
@@ -751,9 +898,20 @@ function editTask(t, preset) {
     if (b && b.dataset.hgroup !== undefined) { const on = !b.classList.contains('on'); b.classList.toggle('on', on); hierIds().forEach((id) => { const hb = $(`#f-who [data-mid="${id}"]`, m); if (hb) hb.classList.toggle('on', on); }); return; }
     if (b) { b.classList.toggle('on'); const g = $('#f-who [data-hgroup]', m); if (g) g.classList.toggle('on', hierIds().every((id) => $(`#f-who [data-mid="${id}"]`, m)?.classList.contains('on'))); return; }
     if (e.target.id === 'f-team') { e.preventDefault(); closeModal(); cfgGoto('cf-team'); }
+    absWarn();
   });
+  const absWarn = () => {
+    const box = $('#f-whoab', m); if (!box) return;
+    const ids = U.expandAssignees(D.settings, $$('#f-who .whob.on', m).map((b) => b.dataset.mid));
+    const a = $('#f-start', m).value || $('#f-dl', m).value, b = $('#f-dl', m).value || a;
+    box.innerHTML = a ? ids.map((id) => absencesOf(id, a, b).map((ab) => `⚠ ${U.esc(memberName(id))} : ${U.esc(absType(ab.type).label.toLowerCase())} ${absPeriod(ab)}`).join('<br>')).filter(Boolean).join('<br>') : '';
+  };
+  ['#f-start', '#f-dl'].forEach((sel) => $(sel, m).addEventListener('change', absWarn));
+  setTimeout(absWarn, 0);
+  const fh = $('#f-hist', m); if (fh) fh.onclick = () => showHistory({ id: t.id }, '🕘 Historique de « ' + t.title + ' »');
   const readMain = () => {
     x.assignees = $$('#f-who .whob.on', m).map((b) => b.dataset.mid);
+    const pv = $('#f-priv', m); if (pv) { if (pv.checked) x.private = true; else delete x.private; }
     const ps = $('#f-parent', m); if (ps) { if (ps.value) x.parentId = ps.value; else delete x.parentId; }
     let start = $('#f-start', m).value, d = $('#f-dl', m).value;
     if (start && d && start > d) [start, d] = [d, start];
@@ -784,7 +942,7 @@ function editTask(t, preset) {
     $('#f-tabs', m).innerHTML = T.map(([k, l]) => `<button class="tab ${tab === k ? 'on' : ''}" data-tab="${k}">${l}</button>`).join('');
     const body = $('#f-tab', m);
     if (tab === 'subs') {
-      const whoSel = (sel, attr) => `<select ${attr}><option value="">— personne —</option>${activeTeam().map((mb) => `<option value="${mb.id}" ${sel === mb.id ? 'selected' : ''}>${U.esc(mb.name)}</option>`).join('')}${hier().length ? `<option value="__hier" ${sel === '__hier' ? 'selected' : ''}>🏛 Hiérarchie (groupe)</option>${hier().map((h) => `<option value="${h.id}" ${sel === h.id ? 'selected' : ''}>🏛 ${U.esc(h.name)}</option>`).join('')}` : ''}</select>`;
+      const whoSel = (sel, attr) => `<select ${attr}><option value="">— personne —</option>${activeTeam().map((mb) => `<option value="${mb.id}" ${sel === mb.id ? 'selected' : ''}>${U.esc(mb.name)}</option>`).join('')}${U.groups(D.settings).map((g) => `<option value="${g.id}" ${sel === g.id ? 'selected' : ''}>👥 ${U.esc(g.name)}</option>`).join('')}${hier().length ? `<option value="__hier" ${sel === '__hier' ? 'selected' : ''}>🏛 Hiérarchie (groupe)</option>${hier().map((h) => `<option value="${h.id}" ${sel === h.id ? 'selected' : ''}>🏛 ${U.esc(h.name)}</option>`).join('')}` : ''}</select>`;
       body.innerHTML = `<div class="subs-ed">
         ${subs.length ? `<div class="sub-row head"><span></span><span>Sous-tâche</span><span>Responsable</span><span>Échéance</span><span>%</span><span></span></div>` : ''}
         ${subs.map((c, i) => `<div class="sub-row ${c.done ? 'done' : ''}" data-si="${i}">
@@ -1023,6 +1181,11 @@ function editTask(t, preset) {
     const doneNow = $('#f-done', m).checked;
     if (x.steps.length && !doneNow) x.progress = Math.round((x.steps.filter((s) => s.done).length / x.steps.length) * 100);
     let target;
+    if (!isNew) { // la tâche a pu être remplacée (mise à jour venue de l'équipe) pendant l'édition
+      const live = D.tasks.find((k) => k.id === x.id);
+      if (!live) { closeModal(); return toast('Cette tâche a été supprimée entre-temps par un responsable : modification non enregistrée', 'err'); }
+      t = live;
+    }
     if (isNew) { D.tasks.push(x); target = x; }
     else { Object.keys(t).forEach((k) => delete t[k]); Object.assign(t, x); target = t; }
     // sous-tâches
@@ -1061,8 +1224,8 @@ function editTask(t, preset) {
   };
   if (x.mailId) $('#f-mail', m).onclick = async () => { const r = await api.openMail(x.mailId); if (!r.ok) toast('Impossible d\'ouvrir le mail : ' + r.error, 'err'); };
   if (!isNew) {
-    $('#f-del', m).onclick = async () => { closeModal(); deleteTasks([t]); };
-    $('#f-arch', m).onclick = () => { archiveTask(t); closeModal(); commit(); toast('Tâche archivée', 'ok'); };
+    const fd = $('#f-del', m); if (fd) fd.onclick = async () => { closeModal(); deleteTasks([D.tasks.find((k) => k.id === t.id) || t]); };
+    const fa = $('#f-arch', m); if (fa) fa.onclick = () => { const live = D.tasks.find((k) => k.id === t.id) || t; if (archiveTask(live) === false) return; closeModal(); commit(); toast('Tâche archivée', 'ok'); };
   }
 }
 function choiceBox(title, text, choices) {
@@ -1155,7 +1318,8 @@ function ganttHTML(from, to, cw, exp) {
 
   // ---- lignes
   const rows = [];
-  let tasks = D.tasks.filter((t) => !t.archived && (showDone || !t.done) && (!G.theme || t.theme === G.theme || (t.parentId && (parentOf(t) || {}).theme === G.theme)) && (G.group === 'person' || !G.person || personMatch(t, G.person) || kidsOf(t).some((k) => personMatch(k, G.person))));
+  renderScopeSel('gantt');
+  let tasks = D.tasks.filter((t) => !t.archived && inScope(t, VSCOPE('gantt')) && (showDone || !t.done) && (!G.theme || t.theme === G.theme || (t.parentId && (parentOf(t) || {}).theme === G.theme)) && (G.group === 'person' || !G.person || personMatch(t, G.person) || kidsOf(t).some((k) => personMatch(k, G.person))));
   const byStart = (a, b) => (a.start || a.deadline || '9').localeCompare(b.start || b.deadline || '9') || (a.deadline || '9').localeCompare(b.deadline || '9');
   tasks.sort(byStart);
   const shownIds = new Set(tasks.map((t) => t.id));
@@ -1168,7 +1332,7 @@ function ganttHTML(from, to, cw, exp) {
   if (G.group === 'person') {
     const people = [...activeTeam(), ...(hier().length ? [{ id: '__hier', name: '🏛 Hiérarchie', role: hier().map((h) => h.name).join(', '), color: '#8b5cf6' }] : []), { id: '__none', name: 'Non attribuées', color: '#64748b' }].filter((mb) => !G.person || G.person === mb.id || (G.person === '__me' && mb.id === D.settings.me) || (mb.id === '__hier' && (G.person === '__hier' || hierIds().includes(G.person))));
     for (const mb of people) {
-      const lst = tasks.filter((t) => mb.id === '__none' ? !(t.assignees || []).length && !kidsOf(t).length : mb.id === '__hier' ? isHierTask(t) : (t.assignees || []).includes(mb.id));
+      const lst = tasks.filter((t) => mb.id === '__none' ? !(t.assignees || []).length && !kidsOf(t).length : mb.id === '__hier' ? isHierTask(t) : U.concerns(D.settings, t, mb.id));
       if (!lst.length) continue;
       rows.push({ type: 'group', label: mb.name + (mb.role ? ' · ' + mb.role : ''), color: mb.color, av: mb.id !== '__none' && mb.id !== '__hier' ? U.avatar(mb, 18) : '', count: lst.length });
       lst.forEach((t) => rows.push({ type: 'task', t, sub: false, showParent: true }));
@@ -1536,8 +1700,14 @@ async function linkFromPath(p) {
 const LINK_ICONS = { dossier: '📁', fichier: '📄', appli: '🧩', web: '🌐' };
 // ---- réglages d'affichage de la page Liens (taille, disposition, intitulés…)
 const LV_DEF = { title: 'Liens utiles', layout: 'colonnes', size: 'normal', width: 320, cols: 0, sort: 'manuel', showTarget: false, showIcons: true, showCount: true, showEmpty: true, showHidden: false, noTheme: 'Sans thème', order: [], hidden: [], collapsed: [], wide: [], alias: {} };
-function lv() {
-  const v = D.settings.linksView && typeof D.settings.linksView === 'object' ? D.settings.linksView : (D.settings.linksView = {});
+/** Page de liens : 'perso' (Mes liens), 'commun' (Liens communs) ou 'all' (version seule). */
+const LINK_SCOPE = () => (currentView === 'mylinks' ? 'perso' : SHM() ? 'commun' : 'all');
+const LV_KEY = (sc) => ((sc || LINK_SCOPE()) === 'commun' ? 'linksViewCommon' : 'linksView');
+const LV_TITLE = (sc) => ({ commun: 'Liens communs', perso: 'Mes liens' }[sc || LINK_SCOPE()] || 'Liens utiles');
+const linkInScope = (l, sc) => { sc = sc || LINK_SCOPE(); return sc === 'all' || (sc === 'commun' ? !!l.common : !l.common); };
+function lv(sc) {
+  const key = LV_KEY(sc);
+  const v = D.settings[key] && typeof D.settings[key] === 'object' ? D.settings[key] : (D.settings[key] = {});
   for (const k in LV_DEF) if (v[k] === undefined) v[k] = JSON.parse(JSON.stringify(LV_DEF[k]));
   ['order', 'hidden', 'collapsed', 'wide'].forEach((k) => { if (!Array.isArray(v[k])) v[k] = []; });
   if (!v.alias || typeof v.alias !== 'object') v.alias = {};
@@ -1553,13 +1723,14 @@ function linkColCount(v) {
   return Math.max(1, Math.floor((w + 14) / ((Math.max(160, +v.width || 320)) + 14)));
 }
 let LINK_NCOL = 0;
-addEventListener('resize', () => { if (currentView === 'links' && lv().layout === 'colonnes' && linkColCount(lv()) !== LINK_NCOL) renderLinks(); });
+addEventListener('resize', () => { if ((currentView === 'links' || currentView === 'mylinks') && lv().layout === 'colonnes' && linkColCount(lv()) !== LINK_NCOL) renderLinks(); });
 const LV_SIZES = [['mini', 'Mini'], ['compact', 'Compacte'], ['normal', 'Normale'], ['grand', 'Grande']];
 const toggleIn = (arr, id, on) => { const i = arr.indexOf(id); if (on && i < 0) arr.push(id); if (!on && i >= 0) arr.splice(i, 1); };
+const linksTitle = (sc) => { const t = lv(sc).title; return !t || t === LV_DEF.title ? LV_TITLE(sc) : t; };
 function applyLinksTitle() {
-  const v = lv();
-  $('#view-links h1').textContent = v.title || LV_DEF.title;
-  const nav = $('.nav[data-view="links"]'); if (nav) nav.innerHTML = `<span class="ico">🔗</span> ${U.esc(v.title || LV_DEF.title)}`;
+  $('#view-links h1').textContent = linksTitle();
+  const nav = $('.nav[data-view="links"] .lbl'); if (nav) nav.textContent = linksTitle(SHM() ? 'commun' : 'all');
+  const nav2 = $('.nav[data-view="mylinks"] .lbl'); if (nav2) nav2.textContent = SHM() ? linksTitle('perso') : 'Mes liens';
 }
 /** Encarts (un par thème + « Sans thème ») dans l'ordre choisi par l'utilisateur. */
 function linkGroups() {
@@ -1589,8 +1760,8 @@ function renderLinks() {
   const ncol = LINK_NCOL = masonry ? linkColCount(v) : 0;
   grid.style.gridTemplateColumns = masonry ? `repeat(${ncol}, minmax(0, 1fr))` : +v.cols ? `repeat(${+v.cols}, minmax(0, 1fr))` : `repeat(auto-fill, minmax(${Math.max(160, +v.width || 320)}px, 1fr))`;
   const cols = Array.from({ length: ncol }, () => ({ html: '', h: 0 }));
-  const list = D.links.filter((l) => (!l.hidden || v.showHidden) && (!q || U.norm(l.name + ' ' + l.target).includes(q)));
-  const nHid = D.links.filter((l) => l.hidden).length, gHid = v.hidden.length;
+  const list = D.links.filter((l) => linkInScope(l) && (!l.hidden || v.showHidden) && (!q || U.norm(l.name + ' ' + l.target).includes(q)));
+  const nHid = D.links.filter((l) => linkInScope(l) && l.hidden).length, gHid = v.hidden.length;
   let html = '';
   for (const g of linkGroups()) {
     const gHidden = v.hidden.includes(g.id);
@@ -1604,7 +1775,7 @@ function renderLinks() {
       ${coll ? '' : items.map((l) => `<div class="link${l.hidden ? ' lhid' : ''}" draggable="true" data-id="${l.id}" title="${U.esc(l.target)}${l.args ? ' ' + U.esc(l.args) : ''}">
         ${v.showIcons ? `<div class="li">${U.esc(l.icon || LINK_ICONS[l.type] || '🔗')}</div>` : ''}
         <div class="ln"><b>${U.esc(l.name)}${l.hidden ? ' <em>(masqué)</em>' : ''}</b>${linkShowsTarget(l, v) ? `<small>${U.esc(l.target)}${l.args ? ' ' + U.esc(l.args) : ''}</small>` : ''}</div>
-        <div class="acts"><button class="icon-btn" data-lact="edit" title="Modifier">✎</button><button class="icon-btn" data-lact="del" title="Supprimer">🗑</button></div>
+        <div class="acts"><button class="icon-btn" data-lact="edit" title="Modifier">✎</button>${canDelete(l, 'links') ? '<button class="icon-btn" data-lact="del" title="Supprimer">🗑</button>' : ''}</div>
       </div>`).join('') || '<div class="drop-hint" style="margin:10px;border-width:1px">Glissez un élément ici</div>'}
     </div>`;
     if (!masonry) { html += gh; continue; }
@@ -1685,7 +1856,9 @@ function openLinkMenu(l, x, y) {
     ${l.showTarget !== undefined ? '<button class="pop-item" data-k="tdef">↺ Chemin : suivre le réglage général</button>' : ''}
     <button class="pop-item" data-k="hide">${l.hidden ? '👁 Afficher ce lien' : '🙈 Masquer ce lien'}</button>
     <button class="pop-item" data-k="copy">📋 Copier le chemin / l'adresse</button>
-    <button class="pop-item" data-k="del" style="color:var(--red)">🗑 Supprimer</button>`;
+    ${SHM() ? `<button class="pop-item" data-k="share">${l.common ? '🔖 Retirer du partage (garder dans Mes liens)' : '👥 Partager avec l\'équipe (Liens communs)'}</button>` : ''}
+    ${canDelete(l, 'links') ? '<button class="pop-item" data-k="del" style="color:var(--red)">🗑 Supprimer</button>' : ''}
+    ${SHM() && l.common && whoMeta(l) ? `<div class="pop-sec" style="text-transform:none;letter-spacing:0">${whoMeta(l)}</div>` : ''}`;
   placeCtx(x, y);
   ctx.onclick = async (e) => {
     const b = e.target.closest('button[data-k]'); if (!b) return;
@@ -1698,6 +1871,7 @@ function openLinkMenu(l, x, y) {
     if (k === 'tdef') delete l.showTarget;
     if (k === 'hide') { l.hidden = !l.hidden; if (!l.hidden) delete l.hidden; else toast('Lien masqué — « ⚙ Affichage » → Afficher les éléments masqués'); }
     if (k === 'copy') { try { await navigator.clipboard.writeText(l.target + (l.args ? ' ' + l.args : '')); toast('Copié', 'ok'); } catch (_) { toast('Copie impossible', 'err'); } return; }
+    if (k === 'share') { if (l.common) delete l.common; else l.common = true; commit(); toast(l.common ? '👥 Lien partagé : il est maintenant dans « Liens communs »' : '🔖 Lien retiré du partage : il est dans « Mes liens »', 'ok'); return; }
     if (k === 'del') { if (await confirmBox(`Supprimer le lien « ${U.esc(l.name)} » ?`, 'Supprimer', true)) { D.links = D.links.filter((z) => z !== l); commit(); } return; }
     commit();
   };
@@ -1800,13 +1974,13 @@ $('#links-grid').addEventListener('drop', async (e) => {
     if (l.fromShortcut) converted++; else if (isShortcutPath(p)) unresolved++;
     delete l.fromShortcut;
     if (!l.args) delete l.args; if (!l.cwd) delete l.cwd;
-    added.push({ id: U.uid(), ...l, theme });
+    added.push({ id: U.uid(), ...l, theme, ...(LINK_SCOPE() === 'commun' ? { common: true } : {}) });
   }
   if (converted) toast(`🔗 ${converted} raccourci(s) remplacé(s) par leur cible réelle`, 'ok');
   if (unresolved) toast(`${unresolved} raccourci(s) n'ont pas pu être lus (ex. application du Microsoft Store) : le raccourci lui-même est utilisé`, 'err');
   if (!added.length) {
     const url = (e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain') || '').split(/\r?\n/).find((s) => /^https?:\/\//i.test(s.trim()));
-    if (url) { let name = url; try { name = new URL(url).hostname.replace(/^www\./, ''); } catch (_) { /* ignore */ } added.push({ id: U.uid(), name, type: 'web', target: url.trim(), theme }); }
+    if (url) { let name = url; try { name = new URL(url).hostname.replace(/^www\./, ''); } catch (_) { /* ignore */ } added.push({ id: U.uid(), name, type: 'web', target: url.trim(), theme, ...(LINK_SCOPE() === 'commun' ? { common: true } : {}) }); }
   }
   if (added.length) {
     D.links.push(...added); commit(); toast(added.length + ' lien(s) ajouté(s)', 'ok');
@@ -1882,7 +2056,7 @@ $('#btn-links-look').onclick = () => { if (lvPop.hidden) openLinksLook(); else l
 
 function editLink(l, preset) {
   const isNew = !l;
-  const x = l ? { ...l } : { id: U.uid(), name: '', type: 'web', target: '', theme: (preset && preset.theme) ?? (D.settings.themes[0] || {}).id ?? '' };
+  const x = l ? { ...l } : { id: U.uid(), name: '', type: 'web', target: '', theme: (preset && preset.theme) ?? (D.settings.themes[0] || {}).id ?? '', ...(LINK_SCOPE() === 'commun' ? { common: true } : {}) };
   openModal({
     title: isNew ? 'Ajouter un lien' : 'Modifier le lien',
     body: `
@@ -1898,6 +2072,7 @@ function editLink(l, preset) {
       <label class="field"><span id="l-tl">Adresse / chemin *</span>
         <div style="display:flex;gap:8px"><input type="text" id="l-target" value="${U.esc(x.target)}" style="flex:1" placeholder="https://…  ou  C:\\Dossier  ou  \\\\serveur\\partage"><button class="btn" id="l-browse">Parcourir…</button></div></label>
       <div class="grid2" id="l-appf"><label class="field"><span>Arguments (facultatif)</span><input type="text" id="l-args" value="${U.esc(x.args || '')}" placeholder="ex. /v:serveur01"></label><label class="field"><span>Dossier de démarrage (facultatif)</span><input type="text" id="l-cwd" value="${U.esc(x.cwd || '')}"></label></div>
+      ${SHM() ? `<label class="chk" style="margin:-2px 0 10px"><input type="checkbox" id="l-common" ${x.common ? 'checked' : ''}> 👥 Lien commun : visible par toute l'équipe (sinon dans « Mes liens »)</label>` : ''}
       <div class="grid2"><label class="field"><span>Thème</span><select id="l-theme">${themeOptions(x.theme, true, '', true)}</select></label>
         <label class="field"><span>Icône (emoji, facultatif)</span><input type="text" id="l-icon" value="${U.esc(x.icon || '')}" placeholder="${LINK_ICONS[x.type] || '🔗'}  (par défaut selon le type)"></label></div>
       <div class="grid2"><label class="field"><span>Chemin / adresse sous le nom</span><select id="l-showt">
@@ -1933,7 +2108,9 @@ function editLink(l, preset) {
         if (!y.target) return toast('L\'adresse ou le chemin est obligatoire', 'err');
         if (!y.name) { try { y.name = y.type === 'web' ? new URL(/^[a-z]+:/i.test(y.target) ? y.target : 'https://' + y.target).hostname : y.target.split(/[\\/]/).filter(Boolean).pop(); } catch (_) { y.name = y.target; } }
         if (y.type === 'web' && !/^[a-z][a-z0-9+.-]*:/i.test(y.target)) y.target = 'https://' + y.target;
-        if (isNew) D.links.push(y); else { Object.assign(l, y); ['args', 'cwd', 'icon', 'hidden', 'showTarget'].forEach((k) => { if (!(k in y)) delete l[k]; }); }
+        const lc = $('#l-common', m); if (lc) { if (lc.checked) y.common = true; else delete y.common; }
+        if (!isNew) { const live = D.links.find((z) => z.id === y.id); if (!live) { closeModal(); return toast('Ce lien a été supprimé entre-temps', 'err'); } l = live; }
+        if (isNew) D.links.push(y); else { Object.assign(l, y); ['args', 'cwd', 'icon', 'hidden', 'showTarget', 'common'].forEach((k) => { if (!(k in y)) delete l[k]; }); }
         closeModal(); commit();
       };
     }
@@ -2019,7 +2196,7 @@ function renderDocs() {
       <div>${d.file ? `<button class="btn small" data-da="open" title="${U.esc(d.file)}">📄 Ouvrir</button><button class="icon-btn" data-da="folder" title="Afficher dans l'Explorateur">📂</button>` : '<span class="muted">—</span>'}</div>
       <div>${d.url ? `<button class="btn small" data-da="url" title="${U.esc(d.url)}">🔗 Lien</button>` : '<span class="muted">—</span>'}</div>
       <div class="dsent">${last ? `<span title="${U.esc((d.sent || []).slice(-5).reverse().map((s) => new Date(s.at).toLocaleString('fr-FR') + ' → ' + (s.to || []).join(', ')).join('\n'))}">${U.fmtDate(new Date(last.at), { day: '2-digit', month: 'short' })} · ${U.esc((last.to || []).slice(0, 2).join(', '))}${(last.to || []).length > 2 ? '…' : ''}</span>` : '<span class="muted">—</span>'}</div>
-      <div class="dacts"><span class="splitbtn"><button class="btn small primary" data-da="send" title="Envoyer par mail">✉ Envoyer</button><button class="btn small primary" data-da="quick" title="Transfert rapide à…">▾</button></span><button class="icon-btn" data-da="edit" title="Modifier">✎</button><button class="icon-btn" data-da="del" title="Supprimer">🗑</button></div>
+      <div class="dacts"><span class="splitbtn"><button class="btn small primary" data-da="send" title="Envoyer par mail">✉ Envoyer</button><button class="btn small primary" data-da="quick" title="Transfert rapide à…">▾</button></span><button class="icon-btn" data-da="edit" title="Modifier">✎</button>${canDelete(d, 'docs') ? '<button class="icon-btn" data-da="del" title="Supprimer">🗑</button>' : ''}</div>
     </div>`;
   }).join('');
   if (!list.length) html += `<div class="empty"><div class="big">📑</div>${DOCS().length ? 'Aucun document ne correspond.' : 'Aucun document pour l\'instant.<br><small>Ajoutez un document (fichier), un lien, ou les deux — ou glissez-les ici depuis l\'Explorateur ou le navigateur.</small>'}</div>`;
@@ -2045,7 +2222,7 @@ $('#docs-list').addEventListener('click', async (e) => {
   else if (a === 'send') openSendDocs([d]);
   else if (a === 'quick') { const r = b.getBoundingClientRect(); openQuickSend([d], r.left, r.bottom + 4); }
   else if (a === 'edit') editDoc(d);
-  else if (a === 'del') { if (await confirmBox(`Supprimer « ${U.esc(d.name)} » de la liste ?${/^%MTDATA%/i.test(d.file || '') ? '<br><br><small>La copie du fichier reste dans MesTaches-data\\Documents.</small>' : '<br><br><small>Le fichier lui-même n\'est pas supprimé.</small>'}`, 'Supprimer', true)) { D.docs = DOCS().filter((x) => x !== d); DSEL.delete(d.id); commit(); } }
+  else if (a === 'del') { if (!canDelete(d, 'docs')) return toast(NO_RIGHT, 'err'); if (await confirmBox(`Supprimer « ${U.esc(d.name)} » de la liste ?${/^%MTDATA%/i.test(d.file || '') ? '<br><br><small>La copie du fichier reste dans MesTaches-data\\Documents.</small>' : '<br><br><small>Le fichier lui-même n\'est pas supprimé.</small>'}`, 'Supprimer', true)) { D.docs = DOCS().filter((x) => x !== d); DSEL.delete(d.id); commit(); } }
   else if (!e.target.closest('input,button')) editDoc(d);
 });
 $('#docs-list').addEventListener('dblclick', (e) => { const row = e.target.closest('.doc-row[data-id]'); if (row && !e.target.closest('button,input')) { const d = DOCS().find((x) => x.id === row.dataset.id); if (d && d.file) api.openLink({ type: 'fichier', target: d.file }); } });
@@ -2134,6 +2311,7 @@ function editDoc(d0) {
       };
       const ok = async () => {
         const y = await read(); if (!y) return null;
+        if (!isNew) { const live = DOCS().find((z) => z.id === y.id); if (!live) { closeModal(); toast('Ce document a été supprimé entre-temps', 'err'); return null; } d0 = live; }
         if (isNew) DOCS().push(y); else Object.assign(d0, y);
         if (!y.fav && d0) delete d0.fav;
         closeModal(); commit(); return isNew ? y : d0;
@@ -2360,7 +2538,7 @@ function renderMyDay() {
   };
   // suggestions
   // si « Moi » est défini dans l'équipe : on ne suggère que mes tâches et celles non attribuées
-  const forMe = (t) => !D.settings.me || !(t.assignees || []).length || t.assignees.includes(D.settings.me);
+  const forMe = (t) => isMineT(t);
   const notMine = live.filter((t) => !t.done && t.myDay !== today && forMe(t));
   const soon = D.settings.general.soonDays;
   const groups = [
@@ -2380,6 +2558,8 @@ function renderMyDay() {
   }
   if (!any) side += '<div class="empty" style="padding:16px">Aucune suggestion. 🎉</div>';
   side += `${any ? '<div class="btns" style="padding:6px 12px"><button class="btn small" id="md-addall">Tout ajouter</button></div>' : ''}</div>`;
+  const absNow = absentsOn(today);
+  if (absNow.length) side += `<div class="card"><div class="section-title">🌴 Absents aujourd'hui</div><div class="abs-today">${absNow.map(({ m: mb, ab }) => `<span title="${U.esc(absPeriod(ab))}">${U.avatar(mb, 20)} ${U.esc(mb.name)} <em>${U.esc(absType(ab.type).label)}</em></span>`).join('')}</div></div>`;
   const meets = (D.meetings || []).filter((m) => U.iso(new Date(m.start)) === today);
   if (meets.length) side += `<div class="card"><div class="section-title">📅 Réunions du jour</div>${meets.map((m) => `<div class="meet"><div class="time">${m.allDay ? 'Journée' : U.fmtTime(m.start)}</div><div class="s">${U.esc(m.subject || '')}${m.location ? `<div class="loc">📍 ${U.esc(m.location)}</div>` : ''}</div></div>`).join('')}</div>`;
   const sideEl = $('#myday-side'); sideEl.innerHTML = side;
@@ -2404,11 +2584,12 @@ function renderKanban() {
   const q = U.norm(KB.q);
   const showDone = $('#kb-done').checked;
   const limit = Date.now() - 14 * 86400000;
-  const list = D.tasks.filter((t) => !t.archived && (!KB.theme || t.theme === KB.theme) && personMatch(t, KB.person) && (!q || U.norm(t.title + ' ' + (t.tags || []).join(' ')).includes(q)) && (!t.done || (showDone && new Date(t.doneAt || 0).getTime() > limit)));
+  renderScopeSel('kanban');
+  const list = D.tasks.filter((t) => !t.archived && inScope(t, VSCOPE('kanban')) && (!KB.theme || t.theme === KB.theme) && personMatch(t, KB.person) && (!q || U.norm(t.title + ' ' + (t.tags || []).join(' ')).includes(q)) && (!t.done || (showDone && new Date(t.doneAt || 0).getTime() > limit)));
   let cols;
   if (KB.group === 'priorite') cols = [3, 2, 1, 0].map((p) => ({ key: String(p), label: (p ? '⚑ ' : '') + 'Priorité ' + PRIO[p].l.toLowerCase(), color: p ? PRIO[p].c : '#64748b', items: list.filter((t) => !t.done && (t.priority || 0) === p) }));
   else if (KB.group === 'theme') cols = [...D.settings.themes.map((th) => ({ key: th.id, label: th.name, color: th.color })), { key: '', label: 'Sans thème', color: '#64748b' }].map((c) => ({ ...c, items: list.filter((t) => !t.done && (U.themeOf(D.settings, t.theme) ? t.theme : '') === c.key) })).filter((c) => c.items.length || c.key);
-  else if (KB.group === 'personne') cols = [...activeTeam().map((mb) => ({ key: mb.id, label: mb.name, sub: mb.role, color: mb.color, av: U.avatar(mb, 24) })), ...(hier().length ? [{ key: '__hier', label: '🏛 Hiérarchie', sub: hier().map((h) => h.level || h.name).join(' · '), color: '#8b5cf6' }] : []), { key: '__none', label: 'Non attribuées', color: '#64748b' }].map((c) => ({ ...c, items: list.filter((t) => !t.done && (c.key === '__none' ? !(t.assignees || []).length : c.key === '__hier' ? isHierTask(t) : (t.assignees || []).includes(c.key))) }));
+  else if (KB.group === 'personne') cols = [...activeTeam().map((mb) => ({ key: mb.id, label: mb.name, sub: mb.role, color: mb.color, av: U.avatar(mb, 24) })), ...(hier().length ? [{ key: '__hier', label: '🏛 Hiérarchie', sub: hier().map((h) => h.level || h.name).join(' · '), color: '#8b5cf6' }] : []), { key: '__none', label: 'Non attribuées', color: '#64748b' }].map((c) => ({ ...c, items: list.filter((t) => !t.done && (c.key === '__none' ? !(t.assignees || []).length : c.key === '__hier' ? isHierTask(t) : U.concerns(D.settings, t, c.key))) }));
   else cols = [['todo', 'À faire', '#64748b'], ['doing', 'En cours', '#3b82f6'], ['done', 'Terminé', '#22c55e']].map(([k, l, c]) => ({ key: k, label: l, color: c, items: list.filter((t) => stageOf(t) === k) }));
   if (KB.group !== 'statut' && showDone) cols.push({ key: '__done', label: 'Terminé', color: '#22c55e', items: list.filter((t) => t.done) });
   cols.forEach((c) => c.items.sort((a, b) => (b.priority || 0) - (a.priority || 0) || (a.deadline || '9').localeCompare(b.deadline || '9')));
@@ -2466,6 +2647,7 @@ $('#kb-new').onclick = () => editTask();
 // ============================================================ Calendrier (vue mois)
 const CAL = { month: null, person: '' };
 function renderCalendar() {
+  renderScopeSel('calendar');
   if (!CAL.month) { const n = new Date(); CAL.month = new Date(n.getFullYear(), n.getMonth(), 1); }
   const m0 = CAL.month;
   $('#cal-title').textContent = m0.toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' });
@@ -2480,7 +2662,7 @@ function renderCalendar() {
   const put = (iso, html) => { (byDay[iso] = byDay[iso] || []).push(html); };
   TIPS.clear();
   for (const t of D.tasks) {
-    if (t.archived || !t.deadline || (t.done && !showDone) || !personMatch(t, CAL.person)) continue;
+    if (t.archived || !t.deadline || (t.done && !showDone) || !personMatch(t, CAL.person) || !inScope(t, VSCOPE('calendar'))) continue;
     const iso = t.deadline.slice(0, 10);
     const st = U.status(t, D.settings.general.soonDays);
     put(iso, `<div class="cev ${t.done ? 'done' : ''} ${st}" draggable="true" data-id="${t.id}" style="--c:${taskColor(t)}" title="${U.esc(t.title)}">${U.hasTime(t.deadline) ? `<b>${t.deadline.slice(11, 16)}</b> ` : ''}${t.priority ? prioFlag(t.priority) : ''}${t.milestone ? '◆ ' : ''}${U.esc(t.title)}${(t.assignees || []).length ? ` <span class="cav">${t.assignees.map((id) => U.esc((U.memberOf(D.settings, id) || {}).initials || U.initials(memberName(id)))).join(' ')}</span>` : ''}</div>`);
@@ -2549,7 +2731,8 @@ function hbars(rows) {
 }
 function renderStats() {
   $('#st-theme').innerHTML = themeOptions(stTheme, true, 'Tous les thèmes');
-  const all = D.tasks.filter((t) => !stTheme || t.theme === stTheme);
+  renderScopeSel('stats');
+  const all = D.tasks.filter((t) => inScope(t, VSCOPE('stats')) && (!stTheme || t.theme === stTheme));
   const now = new Date(); const t0 = U.today();
   const done = all.filter((t) => t.done && t.doneAt);
   const active = all.filter((t) => !t.done && !t.archived);
@@ -2603,7 +2786,7 @@ function teamStatsCard(all) {
   const t0 = U.today();
   const active = all.filter((t) => !t.done && !t.archived);
   const rows = [...activeTeam(), ...(hier().length ? [{ id: '__hier', name: '🏛 Hiérarchie', role: 'notes associées et tâches attribuées', color: '#8b5cf6' }] : []), { id: '__none', name: 'Non attribuées', color: '#64748b' }].map((mb) => {
-    const mine = (lst) => lst.filter((t) => mb.id === '__none' ? !(t.assignees || []).length : mb.id === '__hier' ? isHierTask(t) : (t.assignees || []).includes(mb.id));
+    const mine = (lst) => lst.filter((t) => mb.id === '__none' ? !(t.assignees || []).length : mb.id === '__hier' ? isHierTask(t) : U.concerns(D.settings, t, mb.id));
     const a = mine(active);
     return { mb, open: a.length, late: a.filter((t) => U.status(t) === 'late').length, week: a.filter((t) => { const l = U.leftOf(t); return l !== null && l >= 0 && l <= 7; }).length,
       done30: mine(all.filter((t) => t.done && t.doneAt && new Date(t.doneAt) >= U.addDays(t0, -30))).length, avg: a.length ? Math.round(a.reduce((s, t) => s + (t.progress || 0), 0) / a.length) : null };
@@ -2620,6 +2803,12 @@ $('#stats-body').addEventListener('click', (e) => { const r = e.target.closest('
 let archQ = '';
 function renderArchives() {
   const q = U.norm(archQ);
+  let tb = $('#arch-trash');
+  if (!tb) { tb = document.createElement('button'); tb.className = 'btn'; tb.id = 'arch-trash'; tb.textContent = '🗑 Corbeille de l\'équipe'; tb.onclick = showTrash; $('#view-archives .view-head h1').after(tb); }
+  tb.hidden = !SHM() || !isMgr();
+  let hb = $('#arch-hist');
+  if (!hb) { hb = document.createElement('button'); hb.className = 'btn'; hb.id = 'arch-hist'; hb.textContent = '🕘 Historique'; hb.onclick = () => showHistory({}); tb.after(hb); }
+  hb.hidden = !SHM();
   const list = D.tasks.filter((t) => t.archived && (!q || U.norm(t.title + ' ' + (t.description || '')).includes(q)))
     .sort((a, b) => (b.archivedAt || '').localeCompare(a.archivedAt || ''));
   let html = `<div class="task-head" style="grid-template-columns:minmax(220px,1fr) 140px 120px 130px 130px 80px"><span>Tâche</span><span>Thème</span><span>Échéance</span><span>Statut</span><span>Archivée le</span><span></span></div>`;
@@ -2630,7 +2819,7 @@ function renderArchives() {
       <div>${t.deadline ? U.fmtDate(t.deadline) : '—'}</div>
       <div class="due ${t.done ? 'done' : 'late'}"><small>${t.done ? '✔ Terminée' : 'Non terminée'} · ${t.progress || 0}%</small></div>
       <div>${t.archivedAt ? U.fmtDate(new Date(t.archivedAt)) : '—'}</div>
-      <div class="row-actions" style="opacity:1"><button class="icon-btn" data-a="restore" title="Restaurer">↩</button><button class="icon-btn" data-a="del" title="Supprimer définitivement">🗑</button></div>
+      <div class="row-actions" style="opacity:1">${canArchive(t) ? '<button class="icon-btn" data-a="restore" title="Restaurer">↩</button>' : ''}${canDelete(t, 'tasks') ? '<button class="icon-btn" data-a="del" title="Supprimer définitivement">🗑</button>' : ''}</div>
     </div>`).join('');
   $('#arch-list').innerHTML = html;
 }
@@ -2642,10 +2831,214 @@ $('#arch-list').addEventListener('click', async (e) => {
   else if (await confirmBox(`Supprimer définitivement « ${U.esc(t.title)} » ?`, 'Supprimer', true)) { D.tasks = D.tasks.filter((x) => x !== t); commit(); }
 });
 $('#btn-empty-archives').onclick = async () => {
+  if (!isMgr()) return toast(NO_RIGHT, 'err');
   const n = D.tasks.filter((t) => t.archived).length;
   if (!n) return toast('Les archives sont déjà vides');
   if (await confirmBox(`Supprimer définitivement les ${n} tâche(s) archivée(s) ? Cette action est irréversible.`, 'Tout supprimer', true)) { D.tasks = D.tasks.filter((t) => !t.archived); commit(); }
 };
+
+// ============================================================ Mes rendez-vous (Outlook)
+function renderMeetings() {
+  const range = $('#mt-range').value;
+  const q = U.norm($('#mt-search').value);
+  const now = new Date();
+  let from = U.today(), to = U.addDays(from, (+range || 14));
+  if (range === 'past') { from = U.addDays(U.today(), -7); to = U.today(); }
+  const list = (D.meetings || []).filter((m) => { const st = new Date(m.start); return st >= from && st < U.addDays(to, 1) && (!q || U.norm([m.subject, m.location, m.organizer].join(' ')).includes(q)); })
+    .sort((a, b) => a.start.localeCompare(b.start));
+  const o = D.settings.outlook || {};
+  $('#mt-status').textContent = o.lastSync ? `Synchronisé le ${new Date(o.lastSync).toLocaleString('fr-FR')}` : '';
+  const ptask = (m) => D.tasks.some((t) => t.meetingId === m.id && !t.archived);
+  let html = '', day = '';
+  for (const m of list) {
+    const d = U.iso(new Date(m.start));
+    if (d !== day) { day = d; html += `<div class="mt-day">${U.fmtDate(d, { weekday: 'long', day: 'numeric', month: 'long' })}${d === TODAY() ? ' — aujourd\'hui' : ''}</div>`; }
+    const st = new Date(m.start), en = m.end ? new Date(m.end) : null;
+    const cls = en && en < now ? 'past' : st <= now && (!en || en > now) ? 'now' : '';
+    html += `<div class="mt-row ${cls}" data-mid="${U.esc(m.id || '')}">
+      <div class="tm">${m.allDay ? 'Journée' : U.fmtTime(m.start)}${!m.allDay && en ? `<small>→ ${U.fmtTime(m.end)}</small>` : ''}</div>
+      <div class="sj"><b>${U.esc(m.subject || '(sans objet)')}</b>${m.location ? `<small>📍 ${U.esc(m.location)}</small>` : ''}${m.organizer ? `<small> · ${U.esc(m.organizer)}</small>` : ''}</div>
+      <div>${ptask(m) ? '<span class="chip" title="Une tâche de préparation existe">✔ tâche</span>' : `<button class="btn small" data-mprep title="Créer une tâche pour préparer ce rendez-vous">＋ Tâche de préparation</button>`}</div></div>`;
+  }
+  if (!list.length) html = `<div class="empty"><div class="big">🗓</div>${(D.meetings || []).length ? 'Aucun rendez-vous sur cette période.' : 'Aucun rendez-vous importé.<br><small>Activez le lien avec le calendrier Outlook dans Configuration → 📅 Outlook &amp; Excel, puis « Synchroniser ».</small>'}</div>`;
+  $('#meetings-list').innerHTML = html;
+}
+$('#mt-range').onchange = () => renderMeetings();
+$('#mt-search').oninput = () => renderMeetings();
+$('#mt-sync').onclick = async () => { toast('⟳ Synchronisation Outlook…'); const r = await api.syncOutlook(); toast(r.ok ? `✔ ${r.count} rendez-vous${r.extra || ''}` : '⚠ ' + r.error, r.ok ? 'ok' : 'err'); };
+$('#meetings-list').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-mprep]'); if (!b) return;
+  const m = (D.meetings || []).find((x) => x.id === b.closest('.mt-row').dataset.mid); if (!m) return;
+  const day = U.iso(new Date(m.start));
+  editTask(null, { title: 'Préparer : ' + (m.subject || 'réunion'), deadline: day + (m.allDay ? '' : 'T' + U.fmtTime(m.start)), start: U.iso(U.addDays(U.parse(day), -2)) < TODAY() ? TODAY() : U.iso(U.addDays(U.parse(day), -2)), meetingId: m.id, private: SHM() ? true : undefined, description: m.location ? '📍 ' + m.location : '' });
+});
+
+// ============================================================ Absences de l'équipe
+const ABS_TYPES = [
+  { id: 'conges', label: 'Congés', color: '#22c55e', ico: '🌴' },
+  { id: 'rtt', label: 'RTT', color: '#06b6d4', ico: '🕒' },
+  { id: 'formation', label: 'Formation', color: '#a855f7', ico: '🎓' },
+  { id: 'mission', label: 'Déplacement', color: '#f59e0b', ico: '✈' },
+  { id: 'maladie', label: 'Maladie', color: '#ef4444', ico: '🩹' },
+  { id: 'teletravail', label: 'Télétravail', color: '#64748b', ico: '🏠', away: false },
+  { id: 'autre', label: 'Autre absence', color: '#94a3b8', ico: '•' }
+];
+const ABS = () => (D.absences = Array.isArray(D.absences) ? D.absences : []);
+const absType = (id) => ABS_TYPES.find((x) => x.id === id) || ABS_TYPES[ABS_TYPES.length - 1];
+/** Absences (hors télétravail) d'une personne qui chevauchent [from, to] (dates AAAA-MM-JJ). */
+const absencesOf = (memberId, from, to) => ABS().filter((a) => a.member === memberId && a.from <= to.slice(0, 10) && a.to >= from.slice(0, 10) && absType(a.type).away !== false);
+const absPeriod = (a) => (a.from === a.to
+  ? `le ${U.fmtDate(a.from, { weekday: 'short', day: 'numeric', month: 'short' })}${a.half === 'am' ? ' (matin)' : a.half === 'pm' ? ' (après-midi)' : ''}`
+  : `du ${U.fmtDate(a.from, { day: 'numeric', month: 'short' })} au ${U.fmtDate(a.to, { day: 'numeric', month: 'short' })}`);
+function absentsOn(day) {
+  return U.people(D.settings).filter((m) => m.active !== false && m.name)
+    .map((m) => ({ m, ab: ABS().find((a) => a.member === m.id && a.from <= day && a.to >= day && absType(a.type).away !== false) })).filter((x) => x.ab);
+}
+const canEditAbs = (memberId) => !SHM() || isMgr() || (memberId && memberId === D.settings.me);
+const AB = { start: null, weeks: 8, filter: '' };
+function absPeople() {
+  let ppl = U.people(D.settings).filter((m) => m.active !== false && m.name);
+  const f = AB.filter;
+  if (f === '__me') ppl = ppl.filter((m) => m.id === D.settings.me);
+  else if (f === '__hier') ppl = ppl.filter((m) => m.hier);
+  else if (f === '__team') ppl = ppl.filter((m) => !m.hier);
+  else if (U.isGroupId(f)) { const ids = (U.groupOf(D.settings, f) || {}).members || []; ppl = ppl.filter((m) => ids.includes(m.id)); }
+  // moi en premier
+  return ppl.sort((a, b) => (b.id === D.settings.me) - (a.id === D.settings.me));
+}
+function renderAbsences() {
+  if (!AB.start) AB.start = U.mondayOf(U.addDays(new Date(), -7));
+  $('#ab-weeks').value = String(AB.weeks);
+  $('#ab-filter').innerHTML = `<option value="">👥 Toute l'équipe</option>${D.settings.me ? `<option value="__me" ${AB.filter === '__me' ? 'selected' : ''}>👤 Moi</option>` : ''}<option value="__team" ${AB.filter === '__team' ? 'selected' : ''}>Équipe (sans la hiérarchie)</option>${hier().length ? `<option value="__hier" ${AB.filter === '__hier' ? 'selected' : ''}>🏛 Hiérarchie</option>` : ''}${U.groups(D.settings).map((g) => `<option value="${g.id}" ${AB.filter === g.id ? 'selected' : ''}>👥 ${U.esc(g.name)}</option>`).join('')}`;
+  $('#ab-legend').innerHTML = ABS_TYPES.map((t) => `<span><i style="--c:${t.color}"></i>${t.label}</span>`).join('');
+  const n = AB.weeks * 7;
+  const days = Array.from({ length: n }, (_, i) => U.addDays(AB.start, i));
+  const isoDays = days.map(U.iso);
+  const ppl = absPeople();
+  const today = TODAY();
+  const cal = D.settings.calendar;
+  let h = `<div class="ab-grid" style="grid-template-columns:210px repeat(${n}, 30px)">`;
+  h += `<div class="ab-p corner ab-h" style="grid-row:1;grid-column:1">${U.esc(days[0].toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }))}</div>`;
+  days.forEach((d, i) => {
+    const iso = isoDays[i];
+    const first = d.getDate() === 1 || i === 0;
+    h += `<div class="ab-h ${iso === today ? 'today' : ''} ${d.getDay() === 1 ? 'm' : ''}" style="grid-row:1;grid-column:${i + 2}" title="${d.toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' })}">${first ? d.toLocaleDateString('fr-FR', { month: 'short' }) : 'LMMJVSD'[(d.getDay() + 6) % 7]}<b>${d.getDate()}</b></div>`;
+  });
+  ppl.forEach((m, r) => {
+    const row = r + 2;
+    const mine = m.id === D.settings.me;
+    h += `<div class="ab-p" style="grid-row:${row};grid-column:1">${U.avatar(m, 22)} <span>${U.esc(m.name)}${mine ? ' <small>(moi)</small>' : ''}${m.hier ? ` <small>${U.esc(m.level || '')}</small>` : ''}</span></div>`;
+    days.forEach((d, i) => {
+      const nw = U.nonWorking(d, cal);
+      h += `<div class="ab-c ${nw && (nw.type === 'weekend' || nw.type === 'ferie') ? 'nw' : ''} ${d.getDay() === 1 ? 'wk' : ''} ${isoDays[i] === today ? 'today' : ''}" data-m="${m.id}" data-d="${isoDays[i]}" style="grid-row:${row};grid-column:${i + 2}" ${nw && nw.type === 'ferie' ? `title="${U.esc(nw.label)}"` : ''}></div>`;
+    });
+    for (const a of ABS().filter((x) => x.member === m.id && x.to >= isoDays[0] && x.from <= isoDays[n - 1])) {
+      const c1 = Math.max(0, isoDays.indexOf(a.from < isoDays[0] ? isoDays[0] : a.from));
+      let c2 = isoDays.indexOf(a.to > isoDays[n - 1] ? isoDays[n - 1] : a.to); if (c2 < 0) c2 = n - 1;
+      const ty = absType(a.type);
+      const half = a.from === a.to && a.half ? ' half-' + a.half : '';
+      h += `<div class="ab-bar${half}${canEditAbs(a.member) ? '' : ' ro'}" data-abid="${a.id}" style="grid-row:${row};grid-column:${c1 + 2} / ${c2 + 3};--c:${ty.color}" title="${U.esc(m.name)} — ${U.esc(ty.label)} ${U.esc(absPeriod(a))}${a.note ? '\n' + U.esc(a.note) : ''}${SHM() && a._by ? '\nSaisi par ' + U.esc(a._by) : ''}">${ty.ico} ${U.esc(ty.label)}${a.note ? ' · ' + U.esc(a.note) : ''}</div>`;
+    }
+  });
+  if (!ppl.length) h += `<div style="grid-row:2;grid-column:1 / -1;padding:20px" class="empty">Aucune personne. Composez l'équipe dans Configuration → 👥 Équipe.</div>`;
+  h += '</div>';
+  $('#ab-grid').innerHTML = h;
+  // importer mes congés saisis dans « Jours non travaillés »
+  const mineP = (cal.periods || []).filter((p) => p.from && p.to && !ABS().some((a) => a.member === D.settings.me && a.from === p.from && a.to === p.to));
+  $('#ab-hint').innerHTML = `Cliquez dans la ligne d'une personne (ou glissez sur plusieurs jours) pour saisir une absence ; cliquez sur une absence pour la modifier.${SHM() && !isMgr() ? ' Vous pouvez saisir vos propres absences ; un responsable peut saisir celles de toute l\'équipe.' : ''}${D.settings.me && mineP.length ? ` <a href="#" id="ab-import">Importer mes ${mineP.length} période(s) de congés de la Configuration</a>` : ''}`;
+}
+function scrollAbsToToday() {
+  const t = $('#ab-grid .ab-h.today'); const w = $('#ab-grid');
+  if (t && w) w.scrollLeft = Math.max(0, t.offsetLeft - 260);
+}
+$('#ab-prev').onclick = () => { AB.start = U.addDays(AB.start, -7 * Math.max(1, Math.floor(AB.weeks / 2))); renderAbsences(); };
+$('#ab-next').onclick = () => { AB.start = U.addDays(AB.start, 7 * Math.max(1, Math.floor(AB.weeks / 2))); renderAbsences(); };
+$('#ab-today').onclick = () => { AB.start = U.mondayOf(U.addDays(new Date(), -7)); renderAbsences(); };
+$('#ab-weeks').onchange = (e) => { AB.weeks = +e.target.value; renderAbsences(); };
+$('#ab-filter').onchange = (e) => { AB.filter = e.target.value; renderAbsences(); };
+$('#ab-new').onclick = () => editAbsence(null, { member: D.settings.me || (absPeople()[0] || {}).id || '', from: TODAY(), to: TODAY() });
+$('#ab-hint').addEventListener('click', (e) => {
+  if (e.target.id !== 'ab-import') return;
+  e.preventDefault();
+  const map = { vacances: 'conges', rtt: 'rtt', repos: 'rtt', autre: 'autre' };
+  let n = 0;
+  for (const p of D.settings.calendar.periods || []) {
+    if (!p.from || !p.to || ABS().some((a) => a.member === D.settings.me && a.from === p.from && a.to === p.to)) continue;
+    ABS().push(absNew({ member: D.settings.me, from: p.from, to: p.to, type: map[p.type] || 'conges', note: p.label || '' })); n++;
+  }
+  commit(); toast(`🌴 ${n} période(s) ajoutée(s) au planning de l'équipe`, 'ok');
+});
+function absNew(o) {
+  const m = U.memberOf(D.settings, o.member);
+  return { id: 'ab-' + U.uid(), member: o.member, from: o.from, to: o.to < o.from ? o.from : o.to, type: o.type || 'conges', half: o.half || '', note: o.note || '', label: `${m ? m.name : '?'} — ${absType(o.type).label}` };
+}
+// sélection à la souris dans une ligne
+let abSel = null;
+$('#ab-grid').addEventListener('mousedown', (e) => {
+  const c = e.target.closest('.ab-c'); if (!c || e.button !== 0) return;
+  if (!canEditAbs(c.dataset.m)) return toast('Vous pouvez saisir vos propres absences ; ' + NO_RIGHT.toLowerCase() + ' pour les autres', 'err');
+  abSel = { m: c.dataset.m, a: c.dataset.d, b: c.dataset.d };
+  c.classList.add('sel'); e.preventDefault();
+});
+$('#ab-grid').addEventListener('mouseover', (e) => {
+  if (!abSel) return;
+  const c = e.target.closest('.ab-c'); if (!c || c.dataset.m !== abSel.m) return;
+  abSel.b = c.dataset.d;
+  const [x, y] = [abSel.a, abSel.b].sort();
+  $$('#ab-grid .ab-c').forEach((el) => el.classList.toggle('sel', el.dataset.m === abSel.m && el.dataset.d >= x && el.dataset.d <= y));
+});
+addEventListener('mouseup', () => {
+  if (!abSel) return;
+  const [x, y] = [abSel.a, abSel.b].sort(); const m = abSel.m; abSel = null;
+  editAbsence(null, { member: m, from: x, to: y });
+});
+$('#ab-grid').addEventListener('click', (e) => {
+  const b = e.target.closest('.ab-bar'); if (!b) return;
+  const a = ABS().find((x) => x.id === b.dataset.abid); if (a) editAbsence(a);
+});
+function editAbsence(a0, preset) {
+  const isNew = !a0;
+  const x = a0 ? { ...a0 } : absNew(preset || {});
+  const ro = !canEditAbs(x.member);
+  const ppl = U.people(D.settings).filter((m) => m.name && (m.active !== false || m.id === x.member));
+  openModal({
+    title: isNew ? 'Nouvelle absence' : ro ? 'Absence' : 'Modifier l\'absence',
+    body: `<label class="field"><span>Personne</span><select id="a-m" ${ro || (SHM() && !isMgr()) ? 'disabled' : ''}>${ppl.map((m) => `<option value="${m.id}" ${m.id === x.member ? 'selected' : ''}>${U.esc(m.name)}${m.id === D.settings.me ? ' (moi)' : ''}</option>`).join('')}</select></label>
+      <div class="grid2"><label class="field"><span>Du</span><input type="date" id="a-from" value="${x.from}" ${ro ? 'disabled' : ''}></label><label class="field"><span>Au (inclus)</span><input type="date" id="a-to" value="${x.to}" ${ro ? 'disabled' : ''}></label></div>
+      <div class="grid2"><label class="field"><span>Type</span><select id="a-type" ${ro ? 'disabled' : ''}>${ABS_TYPES.map((t) => `<option value="${t.id}" ${t.id === x.type ? 'selected' : ''}>${t.ico} ${t.label}</option>`).join('')}</select></label>
+        <label class="field"><span>Durée (un seul jour)</span><select id="a-half" ${ro ? 'disabled' : ''}><option value="">Journée entière</option><option value="am" ${x.half === 'am' ? 'selected' : ''}>Matin</option><option value="pm" ${x.half === 'pm' ? 'selected' : ''}>Après-midi</option></select></label></div>
+      <label class="field"><span>Commentaire (facultatif, visible par l'équipe)</span><input type="text" id="a-note" value="${U.esc(x.note || '')}" maxlength="80" placeholder="ex. joignable par mail" ${ro ? 'disabled' : ''}></label>
+      <div class="status-line" id="a-info"></div>
+      ${!isNew && whoMeta(a0) ? `<div class="meta-line">${whoMeta(a0)}</div>` : ''}`,
+    footer: `${!isNew && canDelete(a0, 'absences') && canEditAbs(x.member) ? '<button class="btn danger" id="a-del">Supprimer</button>' : ''}<div class="spacer"></div><button class="btn" data-close>${ro ? 'Fermer' : 'Annuler'}</button>${ro ? '' : `<button class="btn primary" id="a-ok">${isNew ? 'Ajouter' : 'Enregistrer'}</button>`}`,
+    onMount: (m) => {
+      const info = () => {
+        const f = $('#a-from', m).value, t = $('#a-to', m).value || f;
+        $('#a-half', m).disabled = ro || f !== t;
+        if (!f) return;
+        const wd = U.workingDaysBetween(U.parse(f), U.parse(t), D.settings.calendar);
+        const other = ABS().filter((a) => a.id !== x.id && a.member === $('#a-m', m).value && a.from <= t && a.to >= f);
+        const mid = $('#a-m', m).value;
+        const tasks = D.tasks.filter((k) => !k.archived && !k.done && k.deadline && k.deadline.slice(0, 10) >= f && k.deadline.slice(0, 10) <= t && U.concerns(D.settings, k, mid));
+        $('#a-info', m).innerHTML = `${wd} jour(s) ouvré(s)${other.length ? ` · ⚠ chevauche ${other.map((a) => absType(a.type).label.toLowerCase() + ' ' + absPeriod(a)).join(', ')}` : ''}${tasks.length ? `<br>⚠ ${tasks.length} tâche(s) de cette personne arrivent à échéance pendant cette période : ${tasks.slice(0, 4).map((k) => '« ' + U.esc(k.title) + ' »').join(', ')}${tasks.length > 4 ? '…' : ''}` : ''}`;
+      };
+      ['#a-from', '#a-to', '#a-m'].forEach((s) => $(s, m).addEventListener('change', info)); info();
+      const ok = $('#a-ok', m);
+      if (ok) ok.onclick = () => {
+        let f = $('#a-from', m).value, t = $('#a-to', m).value || f;
+        if (!f) return toast('Indiquez la date de début', 'err');
+        if (t < f) [f, t] = [t, f];
+        const y = { ...x, member: $('#a-m', m).value, from: f, to: t, type: $('#a-type', m).value, half: f === t ? $('#a-half', m).value : '', note: $('#a-note', m).value.trim() };
+        const mm = U.memberOf(D.settings, y.member); y.label = `${mm ? mm.name : '?'} — ${absType(y.type).label}`;
+        if (!canEditAbs(y.member)) return toast(NO_RIGHT, 'err');
+        if (isNew) ABS().push(y); else { const live = ABS().find((z) => z.id === y.id); if (!live) { closeModal(); return toast('Cette absence a été supprimée entre-temps', 'err'); } Object.assign(live, y); }
+        closeModal(); commit();
+      };
+      const del = $('#a-del', m);
+      if (del) del.onclick = async () => { if (!(await confirmBox('Supprimer cette absence ?', 'Supprimer', true))) return; D.absences = ABS().filter((z) => z.id !== x.id); closeModal(); commit(); };
+    }
+  });
+}
 
 // ============================================================ Configuration
 const getP = (o, p) => p.split('.').reduce((a, k) => (a == null ? a : a[k]), o);
@@ -2687,6 +3080,25 @@ function renderConfig() {
   const num = (k, min, max) => `<input type="number" data-k="${k}" value="${getP(s, k) ?? ''}" min="${min}" max="${max}">`;
   const c = s.excel.columns;
   $('#cfg').innerHTML = `
+  <div class="card cfg-wide" id="cf-shared">
+    <h2>🤝 Version partagée (équipe)</h2>
+    <p class="hint">Partage avec vos collègues les tâches d'équipe, le planning, les absences, les documents utiles, les liens communs et le carnet d'adresses, grâce à un <b>dossier commun</b> où chacun peut lire et écrire (partage réseau, ou dossier SharePoint / OneDrive synchronisé). Il n'y a pas de serveur à installer. Votre espace personnel (tâches privées, mails à traiter, rendez-vous Outlook, mes liens) et tous vos réglages d'apparence et d'organisation restent sur votre poste.</p>
+    ${SHM() ? `
+      <div class="frow"><label>Dossier commun</label><code style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${U.esc(SH().folder)}</code><button class="btn small" id="cf-shopen">Ouvrir</button></div>
+      <div class="frow"><label>État</label><span class="status-line ${SH().online ? 'ok' : 'err'}" style="margin:0">${SH().online ? '● Connecté' : '● Injoignable : vos modifications sont gardées et seront envoyées au retour du réseau'}${SH().pending ? ` · ${SH().pending} modification(s) en attente` : ''}${SH().lastSync ? ` · dernière lecture à ${new Date(SH().lastSync).toLocaleTimeString('fr-FR')}` : ''}${SH().counts ? ` · ${SH().counts.tasks} tâche(s), ${SH().counts.docs} document(s), ${SH().counts.links} lien(s), ${SH().counts.absences} absence(s)` : ''}</span></div>
+      <div class="frow"><label>Vous êtes</label><select id="cf-shme"><option value="" ${s.me ? '' : 'selected'}>— choisir —</option>${U.people(s).filter((m) => m.name).map((m) => `<option value="${m.id}" ${s.me === m.id ? 'selected' : ''}>${U.esc(m.name)}${m.manager ? ' (responsable)' : ''}</option>`).join('')}</select><span class="status-line" style="margin:0">Session Windows : <b>${U.esc(SH().user)}</b>${SH().computer ? ' sur ' + U.esc(SH().computer) : ''} · ${isMgr() ? (SH().managers ? 'responsable' : 'aucun responsable désigné : tous les droits') : 'membre'}</span></div>
+      ${!s.me ? '<div class="ro-banner">👤 Indiquez qui vous êtes pour afficher « Mes tâches » et recevoir les rappels de vos tâches.</div>' : ''}
+      <div class="frow">${cb('shared.privateDefault', 'Nouvelles tâches privées par défaut (sinon : partagées avec l\'équipe)')}</div>
+      <div class="btns"><button class="btn small" id="cf-shsync">⟳ Synchroniser maintenant</button><button class="btn small" id="cf-shhist">🕘 Historique des modifications</button>${isMgr() ? '<button class="btn small" id="cf-shtrash">🗑 Corbeille de l\'équipe</button>' : ''}<span class="spacer"></span><button class="btn small danger" id="cf-shoff">Quitter la version partagée…</button></div>
+      <table class="sh-table"><tr><th>👤 Personnel (sur votre poste)</th><th>👥 Commun (dossier de l'équipe)</th></tr>
+      <tr><td>Tâches privées 🔒, mails à traiter, rendez-vous Outlook, mes liens, « Ma journée », rappels, couleurs et apparence, organisation des pages, favoris, filtres, modèles, réglages Outlook et calendrier</td><td>Tâches d'équipe (ajout, modification, attribution), planning, absences, documents utiles, liens communs, carnet d'adresses, équipe, hiérarchie, groupes, thèmes</td></tr></table>`
+    : `
+      <div class="frow"><label>Dossier commun</label><input type="text" id="cf-shfolder" class="wide" placeholder="\\\\serveur\\partage\\MesTaches-Equipe" value="${U.esc((s.shared || {}).folder || '')}"><button class="btn small" id="cf-shpick">Parcourir…</button></div>
+      <div class="btns"><button class="btn primary" id="cf-shon">🤝 Activer la version partagée…</button></div>
+      <div class="status-line">La première personne qui active la version partagée crée l'espace d'équipe : son équipe, sa hiérarchie et ses thèmes deviennent communs. Les suivantes le rejoignent en choisissant le même dossier.</div>`}
+  </div>
+
+
   <div class="card">
     <h2>⚙ Général</h2><p class="hint">Comportement de l'application en arrière-plan.</p>
     <div class="frow">${cb('general.startWithWindows', 'Lancer automatiquement au démarrage de Windows')}</div>
@@ -2788,10 +3200,12 @@ function renderConfig() {
     ${(s.savedFilters || []).map((f) => `<div class="theme-row" data-sfid="${f.id}"><span>🔍</span><input type="text" value="${U.esc(f.name)}" data-sfname><button class="icon-btn" data-sfrm title="Supprimer">🗑</button></div>`).join('') || '<div class="status-line">Aucun filtre enregistré.</div>'}
   </div>
 
-  <div class="card cfg-wide" id="cf-team">
-    <h2>👥 Équipe</h2><p class="hint">Les personnes à qui attribuer des tâches et des sous-tâches. Cochez « Moi » pour activer le filtre « Mes tâches ».</p>
+  <div class="card cfg-wide ${isMgr() ? '' : 'ro'}" id="cf-team">
+    <h2>👥 Équipe</h2><p class="hint">Les personnes à qui attribuer des tâches et des sous-tâches. Cochez « Moi » pour activer « Mes tâches ».${SHM() ? ' <b>Resp.</b> = responsable : peut supprimer, archiver et gérer l\'équipe. L\'<b>identifiant Windows</b> permet à chacun d\'être reconnu automatiquement à l\'ouverture.' : ''}</p>
+    ${SHM() && !isMgr() ? `<div class="ro-banner">🔒 Seuls les responsables modifient l'équipe. Vous pouvez seulement indiquer qui vous êtes (« Moi »).</div>` : ''}
+    ${SHM() && !SH().managers ? `<div class="ro-banner">⚠ Aucun responsable n'est désigné : tout le monde a pour l'instant tous les droits. Cochez « Resp. » pour au moins une personne.</div>` : ''}
     <div class="team-ed">
-      ${(s.team || []).length ? '<div class="tm-row head"><span></span><span>Nom</span><span>Initiales</span><span>Couleur</span><span>Fonction / rôle</span><span>E-mail</span><span>Moi</span><span>Actif</span><span>Tâches</span><span></span></div>' : ''}
+      ${(s.team || []).length ? `<div class="tm-row head"><span></span><span>Nom</span><span>Initiales</span><span>Couleur</span><span>Fonction / rôle</span><span>E-mail</span><span>${SHM() ? 'Identifiant Windows' : ''}</span><span>Moi</span><span>${SHM() ? 'Resp.' : ''}</span><span>Actif</span><span>Tâches</span><span></span></div>` : ''}
       ${(s.team || []).map((mb, i) => `<div class="tm-row ${mb.active === false ? 'off' : ''}" data-ti="${i}">
         ${U.avatar(mb, 28)}
         <input type="text" data-tf="name" value="${U.esc(mb.name)}" placeholder="Prénom Nom">
@@ -2799,7 +3213,9 @@ function renderConfig() {
         <input type="color" data-tf="color" value="${mb.color}" class="color-in">
         <input type="text" data-tf="role" value="${U.esc(mb.role || '')}" placeholder="ex. Chef de projet">
         <input type="text" data-tf="email" value="${U.esc(mb.email || '')}" placeholder="prenom.nom@…">
+        ${SHM() ? `<input type="text" data-tf="winUser" value="${U.esc(mb.winUser || '')}" placeholder="${s.me === mb.id ? U.esc(SH().user || '') : 'ex. jdupont'}" title="Nom d'utilisateur de la session Windows de cette personne">` : '<span></span>'}
         <input type="radio" name="tm-me" data-tf="me" ${s.me === mb.id ? 'checked' : ''} title="C'est moi">
+        ${SHM() ? `<input type="checkbox" data-tf="manager" ${mb.manager ? 'checked' : ''} title="Responsable : peut supprimer, archiver et gérer l'équipe">` : '<span></span>'}
         <input type="checkbox" data-tf="active" ${mb.active !== false ? 'checked' : ''} title="Décochez pour un membre qui a quitté l'équipe (l'historique est conservé)">
         <small>${D.tasks.filter((t) => !t.archived && !t.done && (t.assignees || []).includes(mb.id)).length}</small>
         <span><button class="icon-btn" data-tmup title="Monter">↑</button><button class="icon-btn" data-tmrm title="Supprimer">🗑</button></span></div>`).join('') || '<div class="status-line">Aucun membre. Ajoutez les personnes de votre équipe.</div>'}
@@ -2810,10 +3226,10 @@ function renderConfig() {
     <div class="frow">${cb('subtasks.autoComplete', 'Terminer automatiquement une tâche quand toutes ses sous-tâches sont terminées')}</div>
   </div>
 
-  <div class="card cfg-wide" id="cf-hier">
+  <div class="card cfg-wide ${isMgr() ? '' : 'ro'}" id="cf-hier">
     <h2>🏛 Hiérarchie</h2><p class="hint">Les 4 niveaux de votre hiérarchie. Ils forment le groupe « 🏛 Hiérarchie », utilisable pour attribuer des tâches et destinataire des sous-tâches « Note associée ». Laissez un nom vide pour ne pas utiliser un niveau.</p>
     <div class="team-ed">
-      <div class="hi-row head"><span></span><span>Niveau</span><span>Nom</span><span>Fonction</span><span>E-mail</span><span>Couleur</span><span title="Destinataire des notes associées">Notes</span><span>Tâches</span></div>
+      <div class="hi-row head"><span></span><span>Niveau</span><span>Nom</span><span>Fonction</span><span>E-mail</span><span>Couleur</span><span title="Destinataire des notes associées">Notes</span><span>Tâches</span><span>${SHM() ? 'Identifiant Windows' : ''}</span><span>Moi</span><span>${SHM() ? 'Resp.' : ''}</span></div>
       ${s.hierarchy.map((h, i) => `<div class="hi-row ${h.name ? '' : 'off'}" data-hi="${i}">
         ${h.name ? U.avatar({ ...h }, 28) : '<span class="av" style="--c:var(--line2);--s:28px">?</span>'}
         <input type="text" data-hf="level" value="${U.esc(h.level || '')}" placeholder="N+${i + 1}">
@@ -2823,6 +3239,9 @@ function renderConfig() {
         <input type="color" data-hf="color" value="${h.color || '#8b5cf6'}" class="color-in">
         <input type="checkbox" data-hf="inNote" ${h.inNote !== false ? 'checked' : ''} title="Attribuer les sous-tâches « Note associée » à ce niveau">
         <small>${h.name ? D.tasks.filter((t) => !t.archived && !t.done && (t.assignees || []).includes(h.id)).length : '—'}</small>
+        ${SHM() ? `<input type="text" data-hf="winUser" value="${U.esc(h.winUser || '')}" placeholder="ex. jdupont">` : '<span></span>'}
+        <input type="radio" name="tm-me" data-hf="me" ${s.me === h.id ? 'checked' : ''} ${h.name ? '' : 'disabled'} title="C'est moi">
+        ${SHM() ? `<input type="checkbox" data-hf="manager" ${h.manager ? 'checked' : ''} title="Responsable">` : '<span></span>'}
       </div>`).join('')}
     </div>
     <h3 class="sub">📝 Note associée</h3>
@@ -2830,6 +3249,12 @@ function renderConfig() {
     <div class="frow"><label>Intitulé de la sous-tâche</label><input type="text" class="wide" data-k="noteAssoc.title" value="${U.esc(s.noteAssoc.title)}"><span class="status-line" style="margin:0">{tâche} = intitulé de la tâche</span></div>
     <div class="frow"><label>Échéance de la note</label><input type="number" data-k="noteAssoc.daysBefore" min="0" max="60" value="${s.noteAssoc.daysBefore}"> <span>jour(s) avant l'échéance de la tâche</span></div>
     <div class="frow"><label>Priorité de la note</label><select data-k="noteAssoc.priority" data-num>${PRIO.map((p) => `<option value="${p.v}" ${+s.noteAssoc.priority === p.v ? 'selected' : ''}>${p.l}</option>`).join('')}</select></div>
+  </div>
+
+  <div class="card cfg-wide ${isMgr() ? '' : 'ro'}" id="cf-groups">
+    <h2>👥 Groupes de personnes</h2><p class="hint">Un groupe (ex. « Radioprotection », « Équipe de nuit ») s'attribue à une tâche comme une personne : la tâche apparaît alors dans « Mes tâches » de chacun de ses membres.</p>
+    <div id="cf-grplist">${U.groups(s).length || (s.groups || []).length ? (s.groups || []).map((g, i) => `<div class="grp-row" data-gi="${i}" style="--c:${g.color || '#64748b'}"><input type="color" data-gf="color" value="${g.color || '#64748b'}"><input type="text" data-gf="name" value="${U.esc(g.name || '')}" placeholder="Nom du groupe"><div class="grp-mem">${U.people(s).filter((m) => m.active !== false && m.name).map((m) => `<button type="button" class="${(g.members || []).includes(m.id) ? 'on' : ''}" data-gm="${m.id}">${U.esc(m.name)}</button>`).join('') || '<span class="status-line" style="margin:0">Composez d\'abord l\'équipe.</span>'}</div><button class="icon-btn" data-grm title="Supprimer le groupe">🗑</button></div>`).join('') : '<div class="status-line">Aucun groupe.</div>'}</div>
+    <div class="btns"><button class="btn small" id="cf-addgroup">＋ Ajouter un groupe</button></div>
   </div>
 
   <div class="card cfg-wide" id="cf-contacts">
@@ -2868,6 +3293,89 @@ function renderConfig() {
 }
 
 
+// ---- Configuration : version partagée et groupes
+$('#cfg').addEventListener('change', (e) => {
+  const el = e.target;
+  if (el.id === 'cf-shme') { D.settings.me = el.value; save(); return renderAll(); }
+  const gr = el.closest('[data-gi]');
+  if (gr && el.dataset.gf) {
+    const g = D.settings.groups[+gr.dataset.gi]; g[el.dataset.gf] = el.value.trim() || g[el.dataset.gf];
+    save(); return renderConfig();
+  }
+});
+$('#cfg').addEventListener('click', async (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  const gr = b.closest('[data-gi]');
+  if (gr && b.dataset.gm !== undefined) {
+    const g = D.settings.groups[+gr.dataset.gi]; const set = new Set(g.members || []);
+    if (set.has(b.dataset.gm)) set.delete(b.dataset.gm); else set.add(b.dataset.gm);
+    g.members = [...set]; save(); return renderConfig();
+  }
+  if (gr && b.dataset.grm !== undefined) {
+    const g = D.settings.groups[+gr.dataset.gi];
+    const n = D.tasks.filter((t) => (t.assignees || []).includes(g.id)).length;
+    if (!(await confirmBox(`Supprimer le groupe « ${U.esc(g.name)} » ?${n ? `<br><small>Il est attribué à ${n} tâche(s) : l'attribution sera retirée.</small>` : ''}`, 'Supprimer', true))) return;
+    D.tasks.forEach((t) => { if (t.assignees) t.assignees = t.assignees.filter((id) => id !== g.id); });
+    D.settings.groups.splice(+gr.dataset.gi, 1); commit(); return renderConfig();
+  }
+  switch (b.id) {
+    case 'cf-addgroup': {
+      D.settings.groups = D.settings.groups || [];
+      D.settings.groups.push({ id: 'g-' + U.uid(), name: 'Nouveau groupe', color: TEAM_COLORS[D.settings.groups.length % TEAM_COLORS.length], members: [] });
+      save(); renderConfig();
+      setTimeout(() => { const ins = $$('#cf-grplist [data-gf="name"]'); if (ins.length) { ins[ins.length - 1].focus(); ins[ins.length - 1].select(); } }, 30);
+      return;
+    }
+    case 'cf-shpick': { const f = await api.shared.pick(); if (f) $('#cf-shfolder').value = f; return; }
+    case 'cf-shon': return sharedEnableDialog(($('#cf-shfolder').value || '').trim());
+    case 'cf-shopen': return api.shared.openFolder();
+    case 'cf-shsync': { const s = await api.shared.sync(); D.shared = s; renderConfig(); renderShStatus(); return toast(s.online ? '⟳ Synchronisé' : 'Dossier injoignable : ' + (s.error || ''), s.online ? 'ok' : 'err'); }
+    case 'cf-shhist': return showHistory({});
+    case 'cf-shtrash': return showTrash();
+    case 'cf-shoff': {
+      const c = await choiceBox('Quitter la version partagée', 'Vous ne verrez plus les éléments de l\'équipe et vos modifications ne seront plus partagées. Le dossier commun n\'est pas modifié : vos collègues continuent à l\'utiliser.', [['keep', 'Garder une copie personnelle des éléments de l\'équipe'], ['drop', 'Ne garder que mes éléments personnels']]);
+      if (!c) return;
+      if (saveT) await save(true);
+      await api.shared.disable(c === 'keep');
+      return toast('Version partagée désactivée', 'ok');
+    }
+    default:
+  }
+});
+/** Création ou rattachement à l'espace d'équipe. */
+async function sharedEnableDialog(folder) {
+  if (!folder) return toast('Choisissez d\'abord le dossier commun (bouton Parcourir…)', 'err');
+  const pr = await api.shared.probe(folder);
+  if (!pr.ok) return toast('Dossier commun : ' + pr.error, 'err');
+  const join = pr.initialized;
+  const nTasks = D.tasks.filter((t) => !t.archived && !t.mailId && t.source !== 'mail').length;
+  openModal({
+    title: join ? '🤝 Rejoindre l\'espace d\'équipe' : '🤝 Créer l\'espace d\'équipe',
+    body: join
+      ? `<p>Ce dossier contient déjà l'espace d'une équipe${pr.info.createdBy ? ` créé par <b>${U.esc(pr.info.createdBy)}</b>` : ''} : <b>${pr.info.team}</b> membre(s), <b>${pr.info.tasks}</b> tâche(s).</p>
+         <p>L'équipe, la hiérarchie et les groupes viendront du dossier commun ; vos thèmes seront ajoutés à ceux de l'équipe. Vos documents utiles et votre carnet d'adresses y seront ajoutés (sans doublon).</p>`
+      : `<p>L'espace d'équipe va être créé dans <code>${U.esc(folder)}</code>. Votre équipe, votre hiérarchie, vos groupes et vos thèmes deviennent communs, ainsi que vos documents utiles et votre carnet d'adresses.</p>`,
+    footer: '',
+    onMount: (m) => {
+      $('.body', m).insertAdjacentHTML('beforeend', `
+        <label class="chk" style="margin:8px 0"><input type="checkbox" id="sh-tasks" ${join ? '' : 'checked'}> Partager mes ${nTasks} tâche(s) actuelle(s) avec l'équipe <small class="muted">(sinon elles restent privées 🔒 ; les mails à traiter restent toujours privés)</small></label>
+        <label class="chk" style="margin:8px 0"><input type="checkbox" id="sh-links"> Partager tous mes liens actuels <small class="muted">(sinon ils restent dans « Mes liens » ; vous pourrez en partager un par un)</small></label>
+        <div class="status-line">Vos réglages d'apparence et d'organisation, vos rendez-vous Outlook et vos mails restent sur votre poste. Une sauvegarde de vos données est faite chaque jour dans MesTaches-data\\sauvegardes.</div>`);
+      $('footer', m) || m.insertAdjacentHTML('beforeend', `<footer><div class="spacer"></div><button class="btn" data-close>Annuler</button><button class="btn primary" id="sh-go">${join ? 'Rejoindre' : 'Créer l\'espace d\'équipe'}</button></footer>`);
+      $$('[data-close]', m).forEach((x) => x.addEventListener('click', closeModal));
+      $('#sh-go', m).onclick = async () => {
+        $('#sh-go', m).disabled = true; $('#sh-go', m).textContent = 'Connexion…';
+        if (saveT) await save(true);
+        const r = await api.shared.enable({ folder, shareTasks: $('#sh-tasks', m).checked, shareLinks: $('#sh-links', m).checked });
+        if (!r.ok) { $('#sh-go', m).disabled = false; $('#sh-go', m).textContent = 'Réessayer'; return toast(r.error || 'Échec', 'err'); }
+        closeModal();
+        toast(join ? '🤝 Vous avez rejoint l\'espace d\'équipe' : '🤝 Espace d\'équipe créé : vos collègues peuvent le rejoindre avec le même dossier', 'ok');
+        if (!r.info.meId) setTimeout(() => { setView('config'); CFG_TAB = 'partage'; renderConfig(); toast('👤 Indiquez qui vous êtes dans la liste « Vous êtes »', ''); }, 400);
+      };
+    }
+  });
+}
+
 // ---- Configuration : carnet d'adresses
 let CT_FILTER = '';
 function contactRowsHTML() {
@@ -2903,7 +3411,7 @@ $('#cfg').addEventListener('click', async (e) => {
   const row = b.closest('.ct-row[data-cid]');
   const c = row && CONTACTS().find((x) => x.id === row.dataset.cid);
   if (b.dataset.ctfav !== undefined && c) { c.fav = !c.fav; save(); return refreshContacts(); }
-  if (b.dataset.ctrm !== undefined && c) { D.contacts = CONTACTS().filter((x) => x !== c); save(); return refreshContacts(); }
+  if (b.dataset.ctrm !== undefined && c) { if (!canDelete(c, 'contacts')) return toast(NO_RIGHT, 'err'); D.contacts = CONTACTS().filter((x) => x !== c); save(); return refreshContacts(); }
   if (b.dataset.ctres !== undefined) {
     const r = CT_RES[+b.dataset.ctres]; if (!r) return;
     const res = upsertContacts([r], 'outlook'); save(); b.disabled = true; b.textContent = res.added ? '✓ Ajouté' : '✓ Déjà présent'; return refreshContacts();
@@ -2936,8 +3444,8 @@ $('#cfg').addEventListener('click', async (e) => {
 });
 let CT_RES = [];
 // ---- Configuration : onglets
-const CFG_TABS = [['tout', 'Tout'], ['general', '⚙ Général'], ['rappels', '🔔 Rappels & calendrier'], ['outlook', '📅 Outlook & Excel'], ['equipe', '👥 Équipe'], ['carnet', '📇 Carnet d\'adresses'], ['donnees', '🏷 Thèmes & données']];
-const CFG_TAB_OF = [[/Général|Ajout rapide|Modèles/, 'general'], [/Échéances|non travaillés/, 'rappels'], [/Excel|Outlook/, 'outlook'], [/Équipe|Hiérarchie/, 'equipe'], [/Carnet|Envoi de documents/, 'carnet'], [/Thèmes|Données/, 'donnees']];
+const CFG_TABS = [['tout', 'Tout'], ['partage', '🤝 Partage'], ['general', '⚙ Général'], ['rappels', '🔔 Rappels & calendrier'], ['outlook', '📅 Outlook & Excel'], ['equipe', '👥 Équipe'], ['carnet', '📇 Carnet d\'adresses'], ['donnees', '🏷 Thèmes & données']];
+const CFG_TAB_OF = [[/Version partagée/, 'partage'], [/Général|Ajout rapide|Modèles/, 'general'], [/Échéances|non travaillés/, 'rappels'], [/Excel|Outlook/, 'outlook'], [/Équipe|Hiérarchie|Groupes/, 'equipe'], [/Carnet|Envoi de documents/, 'carnet'], [/Thèmes|Données/, 'donnees']];
 let CFG_TAB = 'tout';
 function applyCfgTab() {
   let bar = $('#cfg-tabs');
@@ -2974,13 +3482,15 @@ $('#cfg').addEventListener('change', (e) => {
   const hr = el.closest('[data-hi]');
   if (hr && el.dataset.hf) {
     const h = D.settings.hierarchy[+hr.dataset.hi]; const f = el.dataset.hf;
-    h[f] = f === 'inNote' ? el.checked : el.value.trim();
+    if (f === 'me') { D.settings.me = h.id; save(); return renderConfig(); }
+    h[f] = f === 'inNote' || f === 'manager' ? el.checked : el.value.trim();
     save(); return renderConfig();
   }
   const tr = el.closest('[data-ti]');
   if (tr && el.dataset.tf) {
     const mb = D.settings.team[+tr.dataset.ti]; const f = el.dataset.tf;
-    if (f === 'me') D.settings.me = mb.id;
+    if (f === 'me') { D.settings.me = mb.id; if (SHM() && isMgr() && !mb.winUser) mb.winUser = SH().user; }
+    else if (f === 'manager') mb.manager = el.checked;
     else if (f === 'active') mb.active = el.checked;
     else if (f === 'name') mb.name = el.value.trim() || mb.name;
     else if (f === 'initials') mb.initials = el.value.trim().toUpperCase();
@@ -3276,6 +3786,7 @@ async function importExcel() {
 // ============================================================ Démarrage
 (async function init() {
   [D, INFO] = await Promise.all([api.getData(), api.info()]);
+  D.absences = Array.isArray(D.absences) ? D.absences : [];
   { const before = JSON.stringify(D.tasks); syncParents(); if (JSON.stringify(D.tasks) !== before) save(true, true); }
   // liens et pièces jointes enregistrés vers un raccourci (.lnk / .url) → remplacés par leur cible
   {

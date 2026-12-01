@@ -302,6 +302,33 @@
   U.hierIds = (settings, onlyNote) => U.hierarchy(settings).filter((h) => !onlyNote || h.inNote !== false).map((h) => h.id);
   U.people = (settings) => [...(settings.team || []), ...U.hierarchy(settings)];
   U.memberOf = (settings, id) => U.people(settings).find((m) => m.id === id);
+  /** Groupes de personnes (réglages communs) : { id: 'g-…', name, color, members: [ids] }. */
+  U.groups = (settings) => (settings.groups || []).filter((g) => g && g.name);
+  U.groupOf = (settings, id) => U.groups(settings).find((g) => g.id === id);
+  U.groupMembers = (settings, gid) => { const g = U.groupOf(settings, gid); return g ? (g.members || []).map((id) => U.memberOf(settings, id)).filter(Boolean) : []; };
+  U.isGroupId = (id) => /^g-/.test(String(id || ''));
+  /** La tâche concerne-t-elle cette personne (attribution directe ou via un de ses groupes) ? */
+  U.concerns = (settings, t, memberId) => {
+    const a = (t && t.assignees) || [];
+    if (!memberId || !a.length) return false;
+    if (a.includes(memberId)) return true;
+    return a.some((id) => { const g = U.isGroupId(id) && U.groupOf(settings, id); return !!g && (g.members || []).includes(memberId); });
+  };
+  /** Identifiants des personnes concernées (groupes développés). */
+  U.expandAssignees = (settings, ids) => [...new Set((ids || []).flatMap((id) => (U.isGroupId(id) ? ((U.groupOf(settings, id) || {}).members || []) : [id])))];
+  /**
+   * « Mes » tâches : privées, ou attribuées à moi (directement ou via un groupe).
+   * Une tâche sans personne attribuée est à moi si je l'ai créée (version partagée) ou toujours (version seule).
+   * @param {object} sh  { enabled, user } état du partage
+   */
+  U.isMine = (t, settings, sh) => {
+    if (!t) return false;
+    if (t.private) return true;
+    const me = settings.me;
+    const a = t.assignees || [];
+    if (!a.length) return !(sh && sh.enabled) || !t._cu || t._cu === sh.user;
+    return me ? U.concerns(settings, t, me) : !(sh && sh.enabled);
+  };
   U.avatar = (m, size) => m ? `<span class="av" style="--c:${m.color};${size ? `--s:${size}px` : ''}" title="${U.esc(m.name)}${m.role ? ' — ' + U.esc(m.role) : ''}">${U.esc(m.initials || U.initials(m.name))}</span>` : '';
   U.avatars = (settings, ids, size, max) => {
     ids = ids || [];
@@ -311,6 +338,10 @@
     if (hids.length && hids.every((h) => ids.includes(h))) {
       group = `<span class="hgroup" title="Hiérarchie : ${U.esc(U.hierarchy(settings).map((h) => (h.level ? h.level + ' ' : '') + h.name).join(', '))}">🏛 Hiérarchie</span>`;
       ids = ids.filter((i) => !hids.includes(i));
+    }
+    // groupes de personnes → une pastille par groupe
+    for (const g of (settings.groups || []).filter((x) => ids.includes(x.id))) {
+      group += `<span class="hgroup grp" style="--c:${g.color || '#64748b'}" title="Groupe ${U.esc(g.name)} : ${U.esc(U.groupMembers(settings, g.id).map((m) => m.name).join(', '))}">👥 ${U.esc(g.name)}</span>`;
     }
     const ms = ids.map((id) => U.memberOf(settings, id)).filter(Boolean);
     max = max || 4;

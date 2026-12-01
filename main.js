@@ -8,6 +8,8 @@ const { app, BrowserWindow, Tray, Menu, ipcMain, dialog, shell, Notification, na
 const path = require('path');
 const fs = require('fs');
 const { execFile } = require('child_process');
+const os = require('os');
+const { SharedSpace, SHARED_SETTINGS, PERSONAL_FIELDS, isShared } = require('./shared.js');
 const XLSX = require('xlsx');
 const U = require('./renderer/common.js');
 
@@ -21,7 +23,7 @@ const PORTABLE_FILE = process.env.PORTABLE_EXECUTABLE_FILE;
 // Données à côté du programme (même si l'exécutable Electron officiel n'est pas renommé)
 const IN_ASAR = /\.asar([\\/]|$)/.test(__dirname);
 const APP_DIR = PORTABLE_DIR || ((app.isPackaged || IN_ASAR) ? path.dirname(process.execPath) : __dirname);
-const BASE_DIR = path.join(APP_DIR, 'MesTaches-data');
+const BASE_DIR = process.env.MT_DATA_DIR || path.join(APP_DIR, 'MesTaches-data');
 try { fs.mkdirSync(BASE_DIR, { recursive: true }); } catch (e) { /* ignore */ }
 // %MTDATA% = dossier de données (documents copiés dans MesTaches-data\Documents, chemins portables)
 process.env.MTDATA = BASE_DIR;
@@ -34,6 +36,8 @@ app.setAppUserModelId(APP_ID);
 
 // ---------------------------------------------------------------- Données
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const WIN_USER = (() => { if (process.env.MT_USER) return process.env.MT_USER; try { return os.userInfo().username || process.env.USERNAME || 'utilisateur'; } catch (_) { return process.env.USERNAME || 'utilisateur'; } })();
+const COMPUTER = (() => { try { return os.hostname(); } catch (_) { return ''; } })();
 
 function defaultData() {
   const t = new Date();
@@ -52,6 +56,8 @@ function defaultData() {
     ],
     docs: [],
     contacts: [],
+    absences: [],
+    personal: { tasks: {} },
     meetings: [],
     reminderLog: {},
     settings: {
@@ -70,6 +76,8 @@ function defaultData() {
       templates: [],
       savedFilters: [],
       team: [],
+      groups: [],
+      shared: { enabled: false, folder: '', privateDefault: false },
       hierarchy: [
         { id: 'h-1', level: 'N+1', name: '', role: '', email: '', color: '#0ea5e9', inNote: true },
         { id: 'h-2', level: 'N+2', name: '', role: '', email: '', color: '#8b5cf6', inNote: true },
@@ -113,6 +121,9 @@ function loadData() {
       db.meetings = db.meetings || [];
       db.docs = Array.isArray(db.docs) ? db.docs : [];
       db.contacts = Array.isArray(db.contacts) ? db.contacts : [];
+      db.absences = Array.isArray(db.absences) ? db.absences : [];
+      db.personal = db.personal && typeof db.personal === 'object' ? db.personal : { tasks: {} };
+      db.personal.tasks = db.personal.tasks || {};
       return;
     }
   } catch (e) {
@@ -128,9 +139,11 @@ function saveData() {
   saveTimer = setTimeout(writeNow, 200);
 }
 function writeNow() {
+  clearTimeout(saveTimer); saveTimer = null;
   try {
+    const out = SH_ON() ? stageShared() : db;
     const tmp = DATA_FILE + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(db, null, 2), 'utf8');
+    fs.writeFileSync(tmp, JSON.stringify(out, null, 2), 'utf8');
     fs.renameSync(tmp, DATA_FILE);
   } catch (e) { console.error('Sauvegarde impossible', e); }
 }
@@ -145,9 +158,132 @@ function dailyBackup() {
 }
 
 function publicData() {
-  const { reminderLog, outlookMap, outlookHash, mailMap, ...rest } = db;
+  const { reminderLog, outlookMap, outlookHash, mailMap, personal, ...rest } = db;
+  rest.shared = sharedInfo();
   return rest;
 }
+
+// ---------------------------------------------------------------- Version partagée (dossier commun)
+let space = null;
+let pollTimer = null, watcher = null, watchT = null;
+const SH_ON = () => !!(space && space.enabled);
+/** Qui est l'utilisateur ? (membre choisi, sinon reconnu par son identifiant Windows) */
+function identity() {
+  const s = db.settings;
+  const ppl = U.people(s);
+  let me = ppl.find((m) => m.id === s.me);
+  if (!me) me = ppl.find((m) => m.winUser && String(m.winUser).toLowerCase() === WIN_USER.toLowerCase());
+  const managers = ppl.filter((m) => m.manager);
+  return { user: WIN_USER, meId: me ? me.id : '', name: me ? me.name : WIN_USER, isManager: !SH_ON() || !managers.length || !!(me && me.manager), managers: managers.length };
+}
+function sharedInfo() {
+  const id = identity();
+  const st = space ? space.status : {};
+  return { enabled: SH_ON(), folder: SH_ON() ? space.folder : (db.settings.shared || {}).folder || '', online: !!st.online, pending: st.pending || 0, lastSync: st.lastSync || null, error: st.error || null,
+    user: WIN_USER, computer: COMPUTER, meId: id.meId, name: id.name, isManager: id.isManager, managers: id.managers, counts: SH_ON() ? space.counts() : null };
+}
+/** Sépare personnel / commun avant l'écriture ; renvoie le contenu du fichier personnel. */
+function stageShared() {
+  // réglages personnels des éléments communs (apparence, « Ma journée », favoris…)
+  for (const kind of Object.keys(PERSONAL_FIELDS)) {
+    const pt = db.personal[kind] = db.personal[kind] || {};
+    const ids = new Set();
+    for (const t of db[kind] || []) {
+      if (!isShared(kind, t)) continue;
+      ids.add(t.id);
+      const p = {};
+      for (const k of PERSONAL_FIELDS[kind]) if (t[k] !== undefined && t[k] !== null && t[k] !== false && !(Array.isArray(t[k]) && !t[k].length)) p[k] = t[k];
+      if (Object.keys(p).length) pt[t.id] = p; else delete pt[t.id];
+    }
+    for (const k of Object.keys(pt)) if (!ids.has(k)) delete pt[k];
+  }
+  // ordre personnel des liens communs
+  db.personal.linkOrder = db.links.filter((l) => l.common).map((l) => l.id);
+  const r = space.stage(db, identity());
+  if (r.rejected.length) {
+    const why = { delete: 'Seuls les responsables peuvent supprimer', archive: 'Seuls les responsables peuvent archiver', unshare: 'Seuls l\'auteur ou un responsable peuvent rendre privé', settings: 'Seuls les responsables peuvent modifier l\'équipe, la hiérarchie et les groupes', gone: 'Élément supprimé entre-temps par un responsable' };
+    const msgs = [...new Set(r.rejected.map((x) => why[x.reason] + (x.kind === 'settings' ? '' : ` : « ${x.title} »`)))];
+    sendNotice(msgs.slice(0, 3).map((text) => ({ type: 'refus', text })));
+    setImmediate(() => { rebuildShared(); broadcast(); });
+  }
+  const shKeys = Object.keys(SHARED_SETTINGS);
+  return { ...db, tasks: r.local.tasks, links: r.local.links, docs: [], contacts: [], absences: [],
+    // copie des réglages communs : utile hors connexion ou si le partage est désactivé
+    settings: { ...db.settings, ...Object.fromEntries(shKeys.map((k) => [k, db.settings[k]])) } };
+}
+/** Recompose la vue : éléments personnels + éléments communs (avec les réglages personnels par tâche). */
+function rebuildShared() {
+  if (!SH_ON()) return;
+  const v = space.view();
+  const P = db.personal || {};
+  const ov = (kind) => (o) => ({ ...o, ...((P[kind] || {})[o.id] || {}) });
+  const tIds = new Set(v.tasks.map((t) => t.id)), lIds = new Set(v.links.map((l) => l.id));
+  const ord = new Map((P.linkOrder || []).map((id, i) => [id, i]));
+  const links = v.links.map(ov('links')).sort((a, b) => (ord.has(a.id) ? ord.get(a.id) : 1e6) - (ord.has(b.id) ? ord.get(b.id) : 1e6));
+  db.tasks = [...db.tasks.filter((t) => t.private && !tIds.has(t.id)), ...v.tasks.map(ov('tasks'))];
+  db.links = [...db.links.filter((l) => !l.common && !lIds.has(l.id)), ...links];
+  db.docs = v.docs.map(ov('docs')); db.contacts = v.contacts.map(ov('contacts')); db.absences = v.absences;
+  for (const k of Object.keys(SHARED_SETTINGS)) if (v.settings[k] !== undefined) db.settings[k] = v.settings[k];
+  if (!db.settings.me) { const id = identity(); if (id.meId) db.settings.me = id.meId; }
+}
+function sendNotice(list) { if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send('shared-notice', list); }
+function onRemoteChange() {
+  if (saveTimer) writeNow(); // d'abord nos modifications en attente
+  rebuildShared();
+  broadcast();
+}
+function ensureSpace() {
+  if (!space) {
+    space = new SharedSpace({
+      localDir: BASE_DIR,
+      onChange: () => onRemoteChange(),
+      onStatus: () => { if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send('shared-status', sharedInfo()); updateTray(); },
+      onNotice: (n) => sendNotice(n)
+    });
+  }
+  return space;
+}
+/** Ouvre l'espace d'équipe configuré (au démarrage ou après activation). */
+function openShared(skipRebuild) {
+  const cfg = db.settings.shared || {};
+  if (!cfg.enabled || !cfg.folder) return false;
+  ensureSpace();
+  space.close();
+  space.folder = cfg.folder; space.enabled = true;
+  process.env.MTSHARED = cfg.folder;
+  space.loadCache();
+  if (!skipRebuild) rebuildShared();
+  startSharedWatch();
+  return true;
+}
+function startSharedWatch() {
+  clearInterval(pollTimer);
+  pollTimer = setInterval(() => { if (SH_ON()) space.poll().then(watchIfOnline); }, 15000);
+  try { if (watcher) watcher.close(); } catch (_) { /* ignore */ }
+  watcher = null;
+  space.poll().then(watchIfOnline);
+}
+/** Surveillance du dossier (changements quasi immédiats) ; posée seulement une fois le dossier joignable,
+ *  pour ne jamais bloquer l'application sur un partage réseau injoignable. Sinon : lecture toutes les 15 s. */
+function watchIfOnline() {
+  if (watcher || !SH_ON() || !space.status.online) return;
+  try {
+    watcher = fs.watch(space.folder, { recursive: true }, (_ev, name) => {
+      if (!name || /\.tmp$|journal/i.test(name)) return;
+      clearTimeout(watchT); watchT = setTimeout(() => space.poll(), 700);
+    });
+    watcher.on('error', () => { try { watcher.close(); } catch (_) { /* ignore */ } watcher = null; });
+  } catch (_) { watcher = null; }
+}
+function stopShared() {
+  clearInterval(pollTimer); pollTimer = null;
+  try { if (watcher) watcher.close(); } catch (_) { /* ignore */ }
+  watcher = null;
+  if (space) space.close();
+  delete process.env.MTSHARED;
+}
+const mineInfo = () => ({ enabled: SH_ON(), user: WIN_USER });
+const isMine = (t) => U.isMine(t, db.settings, mineInfo());
 function broadcast() {
   const payload = publicData();
   for (const w of [mainWin, widgetWin]) if (w && !w.isDestroyed()) w.webContents.send('data-changed', payload);
@@ -234,6 +370,7 @@ function autoArchive() {
   const limit = Date.now() - n * 86400000;
   let changed = false;
   for (const t of db.tasks) {
+    if (SH_ON() && !t.private && !identity().isManager) continue;
     if (t.done && !t.archived && t.doneAt && new Date(t.doneAt).getTime() < limit) { t.archived = true; t.archivedAt = new Date().toISOString(); changed = true; }
   }
   if (changed) saveData();
@@ -244,7 +381,7 @@ function trayCounts() {
   const today = new Date();
   let late = 0, todayN = 0, soon = 0;
   for (const t of db.tasks) {
-    if (t.done || t.archived || !t.deadline) continue;
+    if (t.done || t.archived || !t.deadline || !isMine(t)) continue;
     const d = daysBetween(today, parseLocalDate(t.deadline));
     if (d < 0) late++; else if (d === 0) todayN++; else if (d <= (db.settings.general.soonDays || 3)) soon++;
   }
@@ -253,7 +390,7 @@ function trayCounts() {
 function updateTray() {
   if (!tray) return;
   const c = trayCounts();
-  const active = db.tasks.filter((t) => !t.done && !t.archived).length;
+  const active = db.tasks.filter((t) => !t.done && !t.archived && isMine(t)).length;
   tray.setToolTip(`${APP_NAME}\n${active} tâche(s) en cours\n${c.late} en retard · ${c.todayN} aujourd'hui · ${c.soon} bientôt`);
   try { tray.setImage(nativeImage.createFromPath((c.late + c.todayN) > 0 ? TRAY_ICON_ALERT : TRAY_ICON)); } catch (e) { /* ignore */ }
   tray.setContextMenu(Menu.buildFromTemplate([
@@ -296,7 +433,7 @@ function checkReminders(manual) {
   const log = db.reminderLog;
 
   for (const t of db.tasks) {
-    if (t.done || t.archived || !t.deadline) continue;
+    if (t.done || t.archived || !t.deadline || !isMine(t)) continue;
     const L = (log[t.id] = log[t.id] || {});
     const dl = parseLocalDate(t.deadline);
     const left = daysBetween(now, dl);
@@ -641,7 +778,7 @@ async function syncFlaggedMails() {
       const t = {
         id: U.uid(), title: m.subject || '(mail sans objet)', description: `📧 Mail${m.sender ? ' de ' + m.sender : ''} reçu le ${m.received.replace('T', ' à ')}`,
         theme: f.theme || '', start: m.received.slice(0, 10), deadline: m.due || '', progress: 0, done: false, archived: false, priority: 0, tags: ['mail'],
-        createdAt: new Date().toISOString(), source: 'mail', mailId: m.id
+        createdAt: new Date().toISOString(), source: 'mail', mailId: m.id, private: true
       };
       db.tasks.push(t); db.mailMap[m.id] = t.id; added++;
     }
@@ -688,7 +825,7 @@ function onTasksCompleted(tasks) {
 async function pushToOutlook() {
   const p = db.settings.outlook.push;
   db.outlookMap = db.outlookMap || {}; db.outlookHash = db.outlookHash || {};
-  const want = db.tasks.filter((t) => !t.archived && t.deadline && (!p.onlyActive || !t.done));
+  const want = db.tasks.filter((t) => !t.archived && t.deadline && (!p.onlyActive || !t.done) && isMine(t));
   const upserts = [];
   for (const t of want) {
     const allDay = !/T\d{2}:\d{2}/.test(t.deadline);
@@ -752,7 +889,7 @@ function buildICS() {
   const stamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
   const lines = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Mes Taches//FR', 'CALSCALE:GREGORIAN', 'X-WR-CALNAME:Mes Tâches'];
   for (const t of db.tasks) {
-    if (t.archived || !t.deadline) continue;
+    if (t.archived || !t.deadline || !isMine(t)) continue;
     const d = t.deadline.slice(0, 10).replace(/-/g, '');
     lines.push('BEGIN:VEVENT', 'UID:' + t.id + '@mestaches', 'DTSTAMP:' + stamp);
     if (/T\d{2}:\d{2}/.test(t.deadline)) {
@@ -1151,13 +1288,15 @@ try {
 /** Copie un document dans MesTaches-data\Documents (chemin portable %MTDATA%\Documents\…). */
 function storeDocument(p) {
   const src = expandEnv(p);
-  const dir = path.join(BASE_DIR, 'Documents');
+  // version partagée : copie dans le dossier commun, accessible à toute l'équipe
+  const shared = SH_ON();
+  const dir = shared ? path.join(space.folder, 'fichiers') : path.join(BASE_DIR, 'Documents');
   fs.mkdirSync(dir, { recursive: true });
   const ext = path.extname(src), base = path.basename(src, ext);
   let name = base + ext, i = 2;
   while (fs.existsSync(path.join(dir, name))) name = `${base} (${i++})${ext}`;
   fs.copyFileSync(src, path.join(dir, name));
-  return ['%MTDATA%', 'Documents', name].join(path.sep);
+  return shared ? ['%MTSHARED%', 'fichiers', name].join(path.sep) : ['%MTDATA%', 'Documents', name].join(path.sep);
 }
 function docInfo(p) {
   try { const st = fs.statSync(expandEnv(p)); return { exists: true, size: st.size, dir: st.isDirectory(), mtime: st.mtime.toISOString() }; } catch (e) { return { exists: false }; }
@@ -1332,7 +1471,13 @@ ipcMain.handle('data:save', (_e, payload) => {
   if (Array.isArray(payload.links)) db.links = payload.links;
   if (Array.isArray(payload.docs)) db.docs = payload.docs;
   if (Array.isArray(payload.contacts)) db.contacts = payload.contacts;
-  if (payload.settings && typeof payload.settings === 'object') db.settings = deepMerge(defaultData().settings, payload.settings);
+  if (Array.isArray(payload.absences)) db.absences = payload.absences;
+  if (payload.settings && typeof payload.settings === 'object') {
+    const sh = db.settings.shared || {};
+    db.settings = deepMerge(defaultData().settings, payload.settings);
+    // l'activation du partage est gérée ici, jamais par la fenêtre
+    db.settings.shared = { ...db.settings.shared, enabled: !!sh.enabled, folder: sh.folder || '' };
+  }
   saveData();
   if (prevSettings !== JSON.stringify(db.settings)) { applyAutoStart(); scheduleOutlook(); applyWidgetSetting(); registerShortcut(); }
   // informe l'autre fenêtre (principale <-> widget)
@@ -1355,7 +1500,8 @@ ipcMain.handle('quick:add', (_e, task) => {
     const th = { id: 'th-' + U.uid(), name: task.newThemeName, color: pal[db.settings.themes.length % pal.length] };
     db.settings.themes.push(th); task.theme = th.id; delete task.newThemeName;
   }
-  db.tasks.push({ id: U.uid(), description: '', theme: '', start: localISODate(new Date()), progress: 0, done: false, archived: false, priority: 0, tags: [], createdAt: new Date().toISOString(), source: 'manuel', ...task });
+  const priv = SH_ON() && !!(db.settings.shared || {}).privateDefault;
+  db.tasks.push({ id: U.uid(), description: '', theme: '', start: localISODate(new Date()), progress: 0, done: false, archived: false, priority: 0, tags: [], createdAt: new Date().toISOString(), source: 'manuel', ...(priv ? { private: true } : {}), ...task });
   saveData(); broadcast();
   if (quickWin && !quickWin.isDestroyed()) quickWin.hide();
   return true;
@@ -1367,7 +1513,7 @@ ipcMain.handle('file:pick', async (_e, folder) => {
   const r = await dialog.showOpenDialog(mainWin, { properties: folder ? ['openDirectory'] : ['openFile', 'multiSelections'] });
   return r.canceled ? [] : r.filePaths;
 });
-ipcMain.handle('info', () => ({ dataDir: BASE_DIR, portable: !!PORTABLE_DIR, version: app.getVersion(), platform: process.platform }));
+ipcMain.handle('info', () => ({ dataDir: BASE_DIR, portable: !!PORTABLE_DIR, version: app.getVersion(), platform: process.platform, user: WIN_USER, computer: COMPUTER }));
 
 ipcMain.handle('excel:pick', async () => {
   const r = await dialog.showOpenDialog(mainWin, { title: 'Importer un fichier Excel', properties: ['openFile'], filters: [{ name: 'Excel / CSV', extensions: ['xlsx', 'xlsm', 'xls', 'csv', 'ods'] }] });
@@ -1397,13 +1543,125 @@ ipcMain.handle('backup:import', async () => {
     if (!Array.isArray(raw.tasks)) throw new Error('Fichier non reconnu');
     writeNow();
     fs.copyFileSync(DATA_FILE, DATA_FILE + '.avant-restauration');
-    db.tasks = raw.tasks; db.links = raw.links || []; db.meetings = raw.meetings || []; db.docs = raw.docs || []; db.contacts = raw.contacts || [];
-    db.settings = deepMerge(defaultData().settings, raw.settings || {});
+    if (SH_ON()) {
+      // version partagée : seules les données personnelles sont restaurées (l'équipe n'est pas modifiée)
+      const keep = { ...db.settings };
+      const ids = new Set(db.tasks.map((t) => t.id));
+      db.tasks = [...db.tasks.filter((t) => !t.private), ...raw.tasks.filter((t) => t.private || !ids.has(t.id)).map((t) => ({ ...t, private: true }))];
+      db.links = [...db.links.filter((l) => l.common), ...(raw.links || []).filter((l) => !l.common)];
+      db.meetings = raw.meetings || [];
+      db.settings = deepMerge(defaultData().settings, raw.settings || {});
+      for (const k of [...Object.keys(SHARED_SETTINGS), 'shared', 'me']) db.settings[k] = keep[k];
+    } else {
+      db.tasks = raw.tasks; db.links = raw.links || []; db.meetings = raw.meetings || []; db.docs = raw.docs || []; db.contacts = raw.contacts || []; db.absences = raw.absences || [];
+      db.settings = deepMerge(defaultData().settings, raw.settings || {});
+    }
     db.reminderLog = {};
     saveData(); broadcast(); applyWidgetSetting(); scheduleOutlook();
     return { ok: true };
   } catch (e) { return { ok: false, error: e.message }; }
 });
+
+// ---- version partagée : activation, historique, corbeille
+const stripMeta = (o) => Object.fromEntries(Object.entries(o).filter(([k]) => k[0] !== '_'));
+ipcMain.handle('shared:info', () => sharedInfo());
+ipcMain.handle('shared:probe', (_e, folder) => SharedSpace.probe(String(folder || '')));
+ipcMain.handle('shared:pick', async () => {
+  const r = await dialog.showOpenDialog(mainWin, { title: 'Dossier commun de l\'équipe', properties: ['openDirectory', 'createDirectory'] });
+  return r.canceled ? null : r.filePaths[0];
+});
+/**
+ * Active la version partagée.
+ * opts : { folder, shareTasks, shareLinks } — les documents utiles et le carnet d'adresses sont toujours communs.
+ */
+ipcMain.handle('shared:enable', async (_e, opts) => {
+  opts = opts || {};
+  const folder = String(opts.folder || '').trim();
+  const pr = await SharedSpace.probe(folder);
+  if (!pr.ok) return pr;
+  writeNow();
+  const me = identity();
+  if (!pr.initialized) await SharedSpace.create(folder, db.settings, me.name);
+  // tâches : privées sauf si l'utilisateur choisit de les partager ; les mails restent toujours privés
+  for (const t of db.tasks) {
+    if (t.mailId || t.source === 'mail' || !opts.shareTasks) t.private = true; // une tâche déjà privée le reste
+  }
+  for (const l of db.links) { if (opts.shareLinks) l.common = true; }
+  const mine = { tasks: db.tasks, links: db.links, docs: db.docs, contacts: db.contacts, absences: db.absences || [] };
+  const localThemes = db.settings.themes || [];
+  db.settings.shared = { ...(db.settings.shared || {}), enabled: true, folder };
+  openShared(true);
+  await space.poll();
+  const v = space.view();
+  if (pr.initialized) {
+    // rejoindre : l'équipe, la hiérarchie et les groupes viennent du dossier commun ;
+    // les thèmes sont fusionnés (même nom → même thème)
+    const shared = v.settings.themes || [];
+    const remap = {};
+    const themes = [...shared];
+    for (const th of localThemes) {
+      if (themes.some((x) => x.id === th.id)) continue;
+      const same = themes.find((x) => U.norm(x.name) === U.norm(th.name));
+      if (same) remap[th.id] = same.id; else themes.push(th);
+    }
+    const fix = (o) => { if (o && remap[o.theme]) o.theme = remap[o.theme]; };
+    mine.tasks.forEach(fix); mine.links.forEach(fix); mine.docs.forEach(fix);
+    for (const k of Object.keys(SHARED_SETTINGS)) if (v.settings[k] !== undefined) db.settings[k] = v.settings[k];
+    db.settings.themes = themes;
+    // carnet : pas de doublon (même adresse e-mail)
+    const known = new Set(v.contacts.map((c) => String(c.email || '').toLowerCase()).filter(Boolean));
+    mine.contacts = mine.contacts.filter((c) => !c.email || !known.has(String(c.email).toLowerCase()));
+    db.settings.me = '';
+  }
+  const ids = (l) => new Set(l.map((x) => x.id));
+  const tI = ids(mine.tasks), lI = ids(mine.links), dI = ids(mine.docs), cI = ids(mine.contacts), aI = ids(mine.absences);
+  db.tasks = [...mine.tasks, ...v.tasks.filter((x) => !tI.has(x.id))];
+  db.links = [...mine.links, ...v.links.filter((x) => !lI.has(x.id))];
+  db.docs = [...mine.docs, ...v.docs.filter((x) => !dI.has(x.id))];
+  db.contacts = [...mine.contacts, ...v.contacts.filter((x) => !cI.has(x.id))];
+  db.absences = [...mine.absences, ...v.absences.filter((x) => !aI.has(x.id))];
+  const id2 = identity(); if (id2.meId) db.settings.me = id2.meId;
+  writeNow();
+  rebuildShared();
+  broadcast(); updateTray();
+  return { ok: true, joined: pr.initialized, info: sharedInfo() };
+});
+/** Quitte la version partagée ; keepCopy : garder une copie personnelle des éléments communs. */
+ipcMain.handle('shared:disable', (_e, keepCopy) => {
+  if (!SH_ON()) return { ok: true };
+  writeNow();
+  const v = space.view();
+  const pt = (db.personal || {}).tasks || {};
+  const tIds = new Set(v.tasks.map((t) => t.id)), lIds = new Set(v.links.map((l) => l.id));
+  const myTasks = db.tasks.filter((t) => t.private && !tIds.has(t.id));
+  const myLinks = db.links.filter((l) => !l.common && !lIds.has(l.id));
+  if (keepCopy) { // la vue actuelle contient déjà les réglages personnels de chaque élément
+    db.tasks = db.tasks.map((t) => (t.private ? t : { ...stripMeta(t), private: true }));
+    db.links = db.links.map((l) => { const x = stripMeta(l); delete x.common; return x; });
+    db.docs = db.docs.map(stripMeta); db.contacts = db.contacts.map(stripMeta); db.absences = (db.absences || []).map(stripMeta);
+  } else {
+    db.tasks = myTasks; db.links = myLinks; db.docs = []; db.contacts = []; db.absences = [];
+  }
+  db.settings.shared = { ...(db.settings.shared || {}), enabled: false };
+  db.personal = { tasks: {} };
+  stopShared();
+  writeNow(); broadcast(); updateTray();
+  return { ok: true };
+});
+ipcMain.handle('shared:sync', async () => { if (SH_ON()) { if (saveTimer) writeNow(); await space.poll(); } return sharedInfo(); });
+ipcMain.handle('shared:history', (_e, filter) => (SH_ON() ? space.history(filter || {}) : []));
+ipcMain.handle('shared:trash', () => (SH_ON() ? space.trash() : []));
+ipcMain.handle('shared:restore', async (_e, file) => {
+  const id = identity();
+  if (!SH_ON() || !id.isManager) return { ok: false, error: 'Réservé aux responsables' };
+  try { return await space.restore(file, id); } catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('shared:purge', async (_e, file) => {
+  const id = identity();
+  if (!SH_ON() || !id.isManager) return { ok: false, error: 'Réservé aux responsables' };
+  try { return await space.purge(file, id); } catch (e) { return { ok: false, error: e.message }; }
+});
+ipcMain.handle('shared:openfolder', () => { if (SH_ON()) shell.openPath(space.folder); return SH_ON(); });
 ipcMain.handle('outlook:sync', async () => { const r = await syncOutlook(); broadcast(); return r; });
 ipcMain.handle('link:open', (_e, link) => openLink(link));
 ipcMain.handle('path:resolve', (_e, p) => resolveShortcut(p));
@@ -1452,13 +1710,14 @@ ipcMain.on('widget:close', () => { db.settings.general.widget = false; saveData(
 
 // ---------------------------------------------------------------- Cycle de vie
 app.on('second-instance', () => showMain());
-app.on('before-quit', () => { isQuitting = true; writeNow(); });
+app.on('before-quit', () => { isQuitting = true; writeNow(); if (SH_ON()) space.writeCache(); });
 app.on('will-quit', () => globalShortcut.unregisterAll());
 app.on('window-all-closed', (e) => { /* reste dans la zone de notification */ });
 
 app.whenReady().then(() => {
   if (process.env.MT_GUIDE) return;
   loadData();
+  openShared();
   dailyBackup();
   createTray();
   const hidden = process.argv.includes('--hidden') || db.settings.general.startHidden;
@@ -1485,6 +1744,20 @@ if (process.env.MT_GUIDE) {
 }
 
 // ---------------------------------------------------------------- Auto-test (développement uniquement)
+// Scénario de test externe (développement) : MT_SCRIPT=chemin/vers/script.js
+if (process.env.MT_SCRIPT) {
+  app.whenReady().then(() => setTimeout(async () => {
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    mainWin.show();
+    mainWin.webContents.on('console-message', (_e, lvl, msg) => { if (lvl >= 2 || /TEST/.test(msg)) console.log('[renderer]', msg); });
+    const ctx = { app, wait, mainWin, db: () => db, space: () => space, sharedInfo,
+      js: (c) => mainWin.webContents.executeJavaScript(c),
+      shot: async (name) => fs.writeFileSync(path.join(process.env.MT_OUT || '.', name + '.png'), (await mainWin.webContents.capturePage()).toPNG()) };
+    try { await require(process.env.MT_SCRIPT)(ctx); } catch (e) { console.log('[SCRIPT ERROR]', e && e.stack || e); }
+    writeNow(); if (SH_ON()) space.writeCache();
+    await wait(300); app.exit(0);
+  }, 2500));
+}
 if (process.env.MT_SHOT) {
   app.whenReady().then(() => setTimeout(async () => {
     const out = process.env.MT_SHOT;

@@ -6,7 +6,7 @@ const el = (id) => document.getElementById(id);
 function render() {
   U.applyAppearance(D.settings);
   const soon = D.settings.general.soonDays || 3;
-  const active = D.tasks.filter((t) => !t.archived && !t.done && t.deadline && t.myDay !== U.iso(new Date()));
+  const active = D.tasks.filter((t) => !t.archived && !t.done && t.deadline && t.myDay !== U.iso(new Date()) && U.isMine(t, D.settings, D.shared));
   const today = U.iso(new Date());
   const mine = D.tasks.filter((t) => !t.archived && !t.done && t.myDay === today);
   const groups = [

@@ -9,17 +9,26 @@
 <body>
   <aside id="sidebar">
     <div class="brand"><img src="../assets/icon.png" alt=""> Mes Tâches</div>
+    <div class="nav-sec" data-sh>👤 Mon espace</div>
     <button class="nav" data-view="myday"><span class="ico">☀</span> Ma journée <span class="count" id="nav-myday"></span></button>
-    <button class="nav active" data-view="tasks"><span class="ico">✔</span> Tâches <span class="count" id="nav-late"></span></button>
+    <button class="nav" data-view="mytasks" data-sh><span class="ico">✔</span> Mes tâches <span class="count" id="nav-mine"></span></button>
+    <button class="nav" data-view="mails" hidden><span class="ico">📧</span> Mails à traiter <span class="count" id="nav-mails"></span></button>
+    <button class="nav" data-view="meetings" hidden><span class="ico">🗓</span> Mes rendez-vous</button>
+    <button class="nav" data-view="mylinks" data-sh><span class="ico">🔖</span> <span class="lbl">Mes liens</span></button>
+    <div class="nav-sec" data-sh>👥 Équipe</div>
+    <button class="nav active" data-view="tasks"><span class="ico" data-ico>✔</span> <span class="lbl">Tâches</span> <span class="count" id="nav-late"></span></button>
     <button class="nav" data-view="kanban"><span class="ico">▥</span> Kanban</button>
     <button class="nav" data-view="calendar"><span class="ico">📅</span> Calendrier</button>
     <button class="nav" data-view="gantt"><span class="ico">▤</span> Planning (Gantt)</button>
-    <button class="nav" data-view="links"><span class="ico">🔗</span> Liens utiles</button>
+    <button class="nav" data-view="absences" hidden><span class="ico">🌴</span> Absences</button>
     <button class="nav" data-view="docs"><span class="ico">📑</span> Documents utiles</button>
+    <button class="nav" data-view="links"><span class="ico">🔗</span> <span class="lbl">Liens utiles</span></button>
     <button class="nav" data-view="stats"><span class="ico">📊</span> Statistiques</button>
     <button class="nav" data-view="archives"><span class="ico">🗄</span> Archives</button>
+    <div class="nav-sec nav-sep"></div>
     <button class="nav" data-view="config"><span class="ico">⚙</span> Configuration</button>
     <button class="nav" id="nav-help" title="Aide (F1)"><span class="ico">❓</span> Aide <span class="kbdh">F1</span></button>
+    <button class="sh-status" id="sh-status" hidden title="Version partagée : cliquer pour synchroniser maintenant"></button>
     <div class="sidebar-foot" id="foot"></div>
   </aside>
 
@@ -137,6 +146,34 @@
     </section>
 
     <!-- ======================= STATISTIQUES ======================= -->
+    <!-- ======================= RENDEZ-VOUS ======================= -->
+    <section class="view" id="view-meetings">
+      <div class="view-head">
+        <h1>Mes rendez-vous</h1>
+        <button class="btn" id="mt-sync">⟳ Synchroniser Outlook</button>
+        <select id="mt-range" style="width:180px"><option value="7">7 prochains jours</option><option value="14" selected>14 prochains jours</option><option value="31">31 prochains jours</option><option value="past">7 derniers jours</option></select>
+        <input type="search" id="mt-search" placeholder="Rechercher…" style="width:200px">
+        <div class="spacer"></div>
+        <span class="status-line" id="mt-status" style="margin:0"></span>
+      </div>
+      <div class="card" id="meetings-list"></div>
+    </section>
+
+    <!-- ======================= ABSENCES ======================= -->
+    <section class="view" id="view-absences">
+      <div class="view-head">
+        <h1>Absences de l'équipe</h1>
+        <button class="btn primary" id="ab-new">＋ Absence</button>
+        <button class="btn" id="ab-prev" title="Période précédente">◀</button><button class="btn" id="ab-today">Aujourd'hui</button><button class="btn" id="ab-next" title="Période suivante">▶</button>
+        <select id="ab-weeks" style="width:120px"><option value="4">4 semaines</option><option value="8" selected>8 semaines</option><option value="13">3 mois</option><option value="26">6 mois</option></select>
+        <select id="ab-filter" style="width:190px"></select>
+        <div class="spacer"></div>
+        <div class="ab-legend" id="ab-legend"></div>
+      </div>
+      <div class="card ab-wrap" id="ab-grid"></div>
+      <div class="status-line" id="ab-hint">Cliquez dans la ligne d'une personne (ou glissez sur plusieurs jours) pour saisir une absence ; cliquez sur une absence pour la modifier.</div>
+    </section>
+
     <!-- ======================= DOCUMENTS ======================= -->
     <section class="view" id="view-docs">
       <div class="view-head">

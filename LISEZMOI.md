@@ -42,6 +42,15 @@ Si vous aviez déjà des données : copiez votre ancien dossier `MesTaches-data`
 - **Thèmes** : « ＋ Nouveau thème… » dans toutes les listes de thèmes, bouton dans Liens utiles, `#NouveauThème` dans l'ajout rapide.
 - **Suivi** : filtre personne / « Mes tâches » partout, Kanban et Gantt **par personne**, tableau **Charge de l'équipe** dans les Statistiques, colonnes Responsable / Tâche parente dans Excel.
 
+## Version partagée (équipe)
+Toute l'équipe travaille sur les mêmes tâches, le même planning, les mêmes absences, documents et liens communs, grâce à un **dossier commun** (partage réseau ou dossier SharePoint/OneDrive synchronisé) où chacun peut lire et écrire. Aucun serveur à installer.
+1. **Le responsable** : Configuration → onglet **🤝 Partage** → choisir le dossier → *Activer la version partagée…* → *Créer l'espace d'équipe*. Puis Configuration → Équipe : cocher **Resp.** pour les responsables et renseigner l'**identifiant Windows** de chaque personne.
+2. **Chaque collègue** : même chemin, même dossier → *Rejoindre*.
+- **Mon espace** (sur votre poste) : Ma journée, Mes tâches (attribuées à moi ou à un de mes groupes, et mes tâches privées 🔒), Mails à traiter, Mes rendez-vous, Mes liens. Tous les réglages d'apparence et d'organisation restent personnels.
+- **Équipe** (dossier commun) : tâches d'équipe, Kanban, calendrier, planning, absences, documents utiles, liens communs, carnet d'adresses, équipe, hiérarchie, groupes, thèmes.
+- Seuls les **responsables** suppriment, archivent et gèrent l'équipe ; chaque modification est tracée (🕘 Historique) et les suppressions vont dans une **corbeille** restaurable.
+- Hors réseau, l'application continue avec la dernière version connue ; les modifications partent au retour du réseau.
+
 ## Fiche d'une tâche
 Priorité, étiquettes, jalon, Ma journée, couleur de barre + onglets :
 - **☑ Étapes** : liste à cocher, l'avancement se calcule tout seul (toutes cochées = tâche terminée).
