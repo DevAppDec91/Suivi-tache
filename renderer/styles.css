@@ -577,10 +577,12 @@ h3.sub { font-size: 13px; margin: 16px 0 6px; color: var(--muted); text-transfor
 .team-tbl .ht i { display: block; height: 100%; border-radius: 6px; }
 /* Configuration équipe */
 .team-ed { display: flex; flex-direction: column; gap: 6px; }
-.tm-row { display: grid; grid-template-columns: 32px minmax(140px, 1.3fr) 64px 46px minmax(110px, 1fr) minmax(140px, 1fr) minmax(0, 110px) 36px 36px 40px 48px 64px; gap: 8px; align-items: center; }
+.tm-row { display: grid; grid-template-columns: 32px minmax(140px, 1.3fr) 104px 46px minmax(110px, 1fr) minmax(140px, 1fr) 36px 36px 40px 48px 64px; gap: 8px; align-items: center; }
 .tm-row.head { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .tm-row input[type="text"] { padding: 5px 8px; min-width: 0; }
 .tm-row.off { opacity: .5; }
+.mat-in { font-family: ui-monospace, Consolas, monospace; letter-spacing: .04em; text-transform: uppercase; }
+.mat-in.bad { border-color: #ef4444; background: color-mix(in srgb, #ef4444 8%, transparent); }
 .tm-row small { color: var(--muted); text-align: center; }
 .tm-row input[type="radio"], .tm-row input[type="checkbox"] { justify-self: center; }
 .sub-row { grid-template-columns: 22px minmax(150px, 1fr) 130px 124px 58px 52px; }
@@ -597,7 +599,7 @@ h3.sub { font-size: 13px; margin: 16px 0 6px; color: var(--muted); text-transfor
 .note-ic.ok { color: var(--ok); }
 .icon-btn.note-on { color: #8b5cf6; background: color-mix(in srgb, #8b5cf6 15%, transparent); }
 .row-actions { min-width: 0; }
-.hi-row { display: grid; grid-template-columns: 32px 70px minmax(140px, 1.2fr) minmax(120px, 1fr) minmax(140px, 1fr) 46px 46px 46px minmax(0, 110px) 36px 36px; gap: 8px; align-items: center; }
+.hi-row { display: grid; grid-template-columns: 32px 70px minmax(140px, 1.2fr) minmax(120px, 1fr) minmax(140px, 1fr) 46px 46px 46px 104px 36px 36px; gap: 8px; align-items: center; }
 .hi-row input[type="radio"] { justify-self: center; }
 .hi-row.head { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
 .hi-row input[type="text"] { padding: 5px 8px; min-width: 0; }

@@ -1,5 +1,10 @@
 # Historique des versions
 
+## 3.3.0 — matricule
+- **Équipe et hiérarchie** : la colonne « Initiales » est remplacée par le **matricule** (1re lettre du prénom + 1re lettre du nom + 6 chiffres, ex. MD123456). Il suffit de taper les 6 chiffres, les lettres sont ajoutées d'après le nom ; le matricule complet peut aussi être saisi à la main. Le champ passe en rouge si le format n'est pas respecté ou si le matricule est déjà utilisé.
+- Le matricule **remplace l'identifiant Windows** (colonne fusionnée) : il sert à reconnaître la session Windows de chacun en version partagée. Les identifiants déjà saisis sont repris ; ceux qui ne sont pas au format matricule apparaissent en rouge pour être corrigés.
+- Ajout rapide : `+MD123456` attribue la tâche à la personne de ce matricule.
+
 ## 3.2.0 — corrections et sécurité (audit du code)
 - **Version partagée — fiabilité** : une modification qui ne peut pas être écrite dans le dossier commun (fichier verrouillé, droits) n'est plus jamais perdue : elle est retentée automatiquement, signalée après plusieurs échecs, et peut être abandonnée depuis l'onglet Partage. Un élément supprimé ou rendu privé par un collègue n'est plus recréé par une modification simultanée sur un autre poste. Deux responsables qui créent l'espace en même temps ne s'écrasent plus (le second le rejoint).
 - **Sauvegardes de l'équipe** : copie hebdomadaire de l'espace commun (8 semaines) et réintégration des éléments disparus (onglet Partage, responsables). Nettoyage automatique des propositions traitées (> 90 jours) et de la corbeille (> 180 jours).

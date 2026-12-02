@@ -98,3 +98,18 @@ test('récurrence : occurrences mensuelles', () => {
   assert.equal(occ[0], '2026-01-31');
   assert.equal(occ[1], '2026-02-28', 'fin de mois ramenée au dernier jour');
 });
+
+test('matricule : lettres du prénom et du nom + 6 chiffres', () => {
+  assert.equal(U.matPrefix('Marie Dupont'), 'MD');
+  assert.equal(U.matPrefix('Élodie Ébert'), 'EE', 'accents retirés');
+  assert.equal(U.matPrefix('Jean-Pierre Le Gall'), 'JL');
+  assert.equal(U.matNorm('123456', 'Marie Dupont'), 'MD123456', 'chiffres seuls : lettres ajoutées');
+  assert.equal(U.matNorm(' md 123456 ', 'Marie Dupont'), 'MD123456');
+  assert.equal(U.matValid('MD123456'), true);
+  assert.equal(U.matValid('MD12345'), false);
+  assert.equal(U.matValid('jdupont'), false);
+  assert.equal(U.matOf({ winUser: 'md123456', mat: 'XX000000' }), 'MD123456', 'la session Windows fait foi');
+  assert.equal(U.matOf({ mat: 'MD123456' }), 'MD123456');
+  const team = [{ id: 'a', name: 'Marie Dupont', winUser: 'MD123456' }];
+  assert.equal(U.findMember(team, 'md123456').id, 'a', 'ajout rapide : +MD123456');
+});

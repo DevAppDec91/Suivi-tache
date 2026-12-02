@@ -44,7 +44,7 @@ Si vous aviez déjà des données : copiez votre ancien dossier `MesTaches-data`
 
 ## Version partagée (équipe)
 Toute l'équipe travaille sur les mêmes tâches, le même planning, les mêmes absences, documents et liens communs, grâce à un **dossier commun** (partage réseau ou dossier SharePoint/OneDrive synchronisé) où chacun peut lire et écrire. Aucun serveur à installer.
-1. **Le responsable** : Configuration → onglet **🤝 Partage** → choisir le dossier → *Activer la version partagée…* → *Créer l'espace d'équipe*. Puis Configuration → Équipe : cocher **Resp.** pour les responsables et renseigner l'**identifiant Windows** de chaque personne.
+1. **Le responsable** : Configuration → onglet **🤝 Partage** → choisir le dossier → *Activer la version partagée…* → *Créer l'espace d'équipe*. Puis Configuration → Équipe : cocher **Resp.** pour les responsables et renseigner le **matricule** de chaque personne (ex. MD123456 : c'est aussi l'identifiant de sa session Windows).
 2. **Chaque collègue** : même chemin, même dossier → *Rejoindre*.
 - **Mon espace** (sur votre poste) : Ma journée, Mes tâches (attribuées à moi ou à un de mes groupes, et mes tâches privées 🔒), Mails à traiter, Mes rendez-vous, Mes liens. Tous les réglages d'apparence et d'organisation restent personnels.
 - **Équipe** (dossier commun) : tâches d'équipe, Kanban, calendrier, planning, absences, documents utiles, liens communs, carnet d'adresses, équipe, hiérarchie, groupes, thèmes.

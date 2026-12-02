@@ -291,10 +291,25 @@
 
   // ================================================================ Équipe
   U.initials = (name) => String(name || '?').trim().split(/[\s.-]+/).filter(Boolean).map((w) => w[0]).join('').slice(0, 3).toUpperCase() || '?';
+  // Matricule = 1re lettre du prénom + 1re lettre du nom + 6 chiffres (ex. MD123456) ; c'est aussi l'identifiant de session Windows.
+  const deaccent = (x) => String(x || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  /** Lettres du matricule tirées de « Prénom Nom » (nom = 2e mot : « Jean-Pierre Le Gall » → JL). */
+  U.matPrefix = (name) => {
+    const w = deaccent(name).trim().split(/\s+/).filter(Boolean);
+    return ((w[0] || '')[0] || '') + ((w[1] || '')[0] || '');
+  };
+  /** Saisie libre → matricule : « 123456 » devient « MD123456 » ; espaces retirés, majuscules. */
+  U.matNorm = (value, name) => {
+    const v = deaccent(value).replace(/\s+/g, '').toUpperCase();
+    return /^\d+$/.test(v) ? U.matPrefix(name).toUpperCase() + v : v;
+  };
+  U.matValid = (v) => /^[A-Z]{2}\d{6}$/.test(String(v || ''));
+  /** Matricule d'une personne : l'identifiant de session Windows fait foi (les anciennes fiches n'ont que lui). */
+  U.matOf = (m) => (m && (m.winUser ? String(m.winUser).trim().toUpperCase() : m.mat)) || '';
   U.findMember = (team, txt) => {
     const n = U.norm(txt); if (!n) return null;
     const list = (team || []).filter((m) => m.active !== false);
-    return list.find((m) => U.norm(m.name) === n) || list.find((m) => U.norm(m.initials || U.initials(m.name)) === n)
+    return list.find((m) => U.norm(m.name) === n) || list.find((m) => U.matOf(m) && U.norm(U.matOf(m)) === n) || list.find((m) => U.norm(m.initials || U.initials(m.name)) === n)
       || list.find((m) => U.norm(m.name).split(' ')[0] === n) || list.find((m) => U.norm(m.name).startsWith(n)) || null;
   };
   /** Hiérarchie : 4 niveaux (N+1…N+4) ; seuls les niveaux renseignés comptent. */

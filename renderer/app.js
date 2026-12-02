@@ -95,7 +95,9 @@ const SH = () => (D && D.shared) || {};
 const SHM = () => !!SH().enabled;
 const isMineT = (t) => U.isMine(t, D.settings, SH());
 const isMgr = () => !SHM() || !!SH().isManager;
-/** Version partagée : on ne peut se déclarer que soi-même (identifiant Windows vide ou identique à la session). */
+/** Version partagée : on ne peut se déclarer que soi-même (matricule vide ou identique à la session Windows). */
+/** Matricule = identifiant de session Windows : les deux sont tenus identiques (winUser sert à la reconnaissance). */
+function setMat(p, v) { v = String(v || '').trim(); if (v) { p.mat = v.toUpperCase(); p.winUser = v; } else { delete p.mat; delete p.winUser; } }
 const canBeMe = (m) => !SHM() || !m || !m.winUser || String(m.winUser).trim().toLowerCase() === String(SH().user || '').toLowerCase();
 const ownRecent = (o) => SHM() && o && o._cu === SH().user && Date.now() - Date.parse(o._cat || 0) < 10 * 60000;
 /** Droit de suppression (version partagée : responsables, ou auteur pendant 10 min, ou sa propre absence). */
@@ -3310,6 +3312,18 @@ function nextNonWorking() {
   for (let i = 0; i < 120 && out.length < 8; i++) { const d = U.addDays(U.today(), i); const nw = U.nonWorking(d, D.settings.calendar); if (nw && nw.type !== 'weekend') out.push(`<span class="chip" style="--c:${nw.color}"><i></i>${d.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' })} · ${U.esc(nw.label)}</span>`); }
   return out.length ? '<b>Prochains jours non travaillés :</b> ' + out.join(' ') : 'Aucun jour non travaillé dans les 4 prochains mois (hors week-ends).';
 }
+/** Champ « Matricule » (équipe / hiérarchie) : on peut ne taper que les 6 chiffres, les lettres sont ajoutées d'après le nom. */
+function matInput(p, attr, s) {
+  const v = U.matOf(p);
+  const all = [...(s.team || []), ...(s.hierarchy || [])].filter((x) => x !== p && x.name && U.matOf(x));
+  const dup = v && all.some((x) => U.matOf(x).toLowerCase() === v.toLowerCase());
+  const bad = v && (!U.matValid(v) || dup);
+  const pre = U.matPrefix(p.name).toUpperCase() || 'AB';
+  const tip = dup ? 'Ce matricule est déjà utilisé par une autre personne'
+    : v && !U.matValid(v) ? `Format attendu : ${pre} suivi de 6 chiffres (ex. ${pre}123456)`
+    : `Tapez les 6 chiffres : les lettres ${pre} sont ajoutées automatiquement. Sert aussi à reconnaître la session Windows.`;
+  return `<input type="text" class="mat-in ${bad ? 'bad' : ''}" data-${attr}="mat" value="${U.esc(v)}" placeholder="${U.esc(pre)}······" maxlength="12" spellcheck="false" title="${U.esc(tip)}">`;
+}
 function renderConfig() {
   const s = D.settings;
   ds();
@@ -3453,21 +3467,20 @@ function renderConfig() {
   </div>
 
   <div class="card cfg-wide ${isMgr() ? '' : 'ro'}" id="cf-team">
-    <h2>👥 Équipe</h2><p class="hint">Les personnes à qui attribuer des tâches et des sous-tâches. Cochez « Moi » pour activer « Mes tâches ».${SHM() ? ' <b>Resp.</b> = responsable : peut supprimer, archiver et gérer l\'équipe. L\'<b>identifiant Windows</b> permet à chacun d\'être reconnu automatiquement à l\'ouverture.' : ''}</p>
+    <h2>👥 Équipe</h2><p class="hint">Les personnes à qui attribuer des tâches et des sous-tâches. Cochez « Moi » pour activer « Mes tâches ». <b>Matricule</b> : tapez les 6 chiffres, les lettres (prénom + nom) sont ajoutées automatiquement.${SHM() ? ' <b>Resp.</b> = responsable : peut supprimer, archiver et gérer l\'équipe. Le <b>matricule</b> (ex. MD123456) est aussi l\'identifiant de session Windows : il permet à chacun d\'être reconnu automatiquement à l\'ouverture.' : ''}</p>
     ${SHM() && !isMgr() ? `<div class="ro-banner">🔒 Seuls les responsables modifient l'équipe. Vous pouvez seulement indiquer qui vous êtes (« Moi »).</div>` : ''}
-    ${SHM() && !SH().managersBound ? `<div class="ro-banner">⚠ ${SH().managers ? 'Aucun responsable n\'a d\'identifiant Windows renseigné' : 'Aucun responsable n\'est désigné'} : tout le monde a pour l'instant tous les droits. Cochez « Resp. » et renseignez l'identifiant Windows d'au moins une personne : les droits de responsable ne sont accordés qu'à cette session Windows.</div>` : ''}
-    ${SHM() && (s.team || []).some((m) => m.manager && !m.winUser) && SH().managersBound ? '<div class="ro-banner">⚠ Un responsable sans identifiant Windows n\'a pas les droits de responsable : renseignez son identifiant.</div>' : ''}
+    ${SHM() && !SH().managersBound ? `<div class="ro-banner">⚠ ${SH().managers ? 'Aucun responsable n\'a de matricule renseigné' : 'Aucun responsable n\'est désigné'} : tout le monde a pour l'instant tous les droits. Cochez « Resp. » et renseignez le matricule d'au moins une personne : les droits de responsable ne sont accordés qu'à la session Windows ouverte avec ce matricule.</div>` : ''}
+    ${SHM() && (s.team || []).some((m) => m.manager && !m.winUser) && SH().managersBound ? '<div class="ro-banner">⚠ Un responsable sans matricule n\'a pas les droits de responsable : renseignez son matricule.</div>' : ''}
     <div class="team-ed">
-      ${(s.team || []).length ? `<div class="tm-row head"><span></span><span>Nom</span><span>Initiales</span><span>Couleur</span><span>Fonction / rôle</span><span>E-mail</span><span>${SHM() ? 'Identifiant Windows' : ''}</span><span>Moi</span><span>${SHM() ? 'Resp.' : ''}</span><span>Actif</span><span>Tâches</span><span></span></div>` : ''}
+      ${(s.team || []).length ? `<div class="tm-row head"><span></span><span>Nom</span><span title="1re lettre du prénom + 1re lettre du nom + 6 chiffres. C'est aussi l'identifiant de session Windows.">Matricule</span><span>Couleur</span><span>Fonction / rôle</span><span>E-mail</span><span>Moi</span><span>${SHM() ? 'Resp.' : ''}</span><span>Actif</span><span>Tâches</span><span></span></div>` : ''}
       ${(s.team || []).map((mb, i) => `<div class="tm-row ${mb.active === false ? 'off' : ''}" data-ti="${i}">
         ${U.avatar(mb, 28)}
         <input type="text" data-tf="name" value="${U.esc(mb.name)}" placeholder="Prénom Nom">
-        <input type="text" data-tf="initials" value="${U.esc(mb.initials || '')}" placeholder="${U.esc(U.initials(mb.name))}" maxlength="3">
+        ${matInput(mb, 'tf', s)}
         <input type="color" data-tf="color" value="${mb.color}" class="color-in">
         <input type="text" data-tf="role" value="${U.esc(mb.role || '')}" placeholder="ex. Chef de projet">
         <input type="text" data-tf="email" value="${U.esc(mb.email || '')}" placeholder="prenom.nom@…">
-        ${SHM() ? `<input type="text" data-tf="winUser" value="${U.esc(mb.winUser || '')}" placeholder="${s.me === mb.id ? U.esc(SH().user || '') : 'ex. jdupont'}" title="Nom d'utilisateur de la session Windows de cette personne">` : '<span></span>'}
-        <input type="radio" name="tm-me" data-tf="me" ${s.me === mb.id ? 'checked' : ''} ${canBeMe(mb) ? '' : 'disabled'} title="${canBeMe(mb) ? 'C\'est moi' : 'Identifiant Windows d\'une autre personne'}">
+        <input type="radio" name="tm-me" data-tf="me" ${s.me === mb.id ? 'checked' : ''} ${canBeMe(mb) ? '' : 'disabled'} title="${canBeMe(mb) ? 'C\'est moi' : 'Matricule d\'une autre personne'}">
         ${SHM() ? `<input type="checkbox" data-tf="manager" ${mb.manager ? 'checked' : ''} title="Responsable : peut supprimer, archiver et gérer l'équipe">` : '<span></span>'}
         <input type="checkbox" data-tf="active" ${mb.active !== false ? 'checked' : ''} title="Décochez pour un membre qui a quitté l'équipe (l'historique est conservé)">
         <small>${D.tasks.filter((t) => !t.archived && !t.done && (t.assignees || []).includes(mb.id)).length}</small>
@@ -3482,7 +3495,7 @@ function renderConfig() {
   <div class="card cfg-wide ${isMgr() ? '' : 'ro'}" id="cf-hier">
     <h2>🏛 Hiérarchie</h2><p class="hint">Les 4 niveaux de votre hiérarchie. Ils forment le groupe « 🏛 Hiérarchie », utilisable pour attribuer des tâches et destinataire des sous-tâches « Note associée ». Laissez un nom vide pour ne pas utiliser un niveau.</p>
     <div class="team-ed">
-      <div class="hi-row head"><span></span><span>Niveau</span><span>Nom</span><span>Fonction</span><span>E-mail</span><span>Couleur</span><span title="Destinataire des notes associées">Notes</span><span>Tâches</span><span>${SHM() ? 'Identifiant Windows' : ''}</span><span>Moi</span><span>${SHM() ? 'Resp.' : ''}</span></div>
+      <div class="hi-row head"><span></span><span>Niveau</span><span>Nom</span><span>Fonction</span><span>E-mail</span><span>Couleur</span><span title="Destinataire des notes associées">Notes</span><span>Tâches</span><span title="1re lettre du prénom + 1re lettre du nom + 6 chiffres. C'est aussi l'identifiant de session Windows.">Matricule</span><span>Moi</span><span>${SHM() ? 'Resp.' : ''}</span></div>
       ${s.hierarchy.map((h, i) => `<div class="hi-row ${h.name ? '' : 'off'}" data-hi="${i}">
         ${h.name ? U.avatar({ ...h }, 28) : '<span class="av" style="--c:var(--line2);--s:28px">?</span>'}
         <input type="text" data-hf="level" value="${U.esc(h.level || '')}" placeholder="N+${i + 1}">
@@ -3492,7 +3505,7 @@ function renderConfig() {
         <input type="color" data-hf="color" value="${h.color || '#8b5cf6'}" class="color-in">
         <input type="checkbox" data-hf="inNote" ${h.inNote !== false ? 'checked' : ''} title="Attribuer les sous-tâches « Note associée » à ce niveau">
         <small>${h.name ? D.tasks.filter((t) => !t.archived && !t.done && (t.assignees || []).includes(h.id)).length : '—'}</small>
-        ${SHM() ? `<input type="text" data-hf="winUser" value="${U.esc(h.winUser || '')}" placeholder="ex. jdupont">` : '<span></span>'}
+        ${h.name ? matInput(h, 'hf', s) : '<span></span>'}
         <input type="radio" name="tm-me" data-hf="me" ${s.me === h.id ? 'checked' : ''} ${h.name && canBeMe(h) ? '' : 'disabled'} title="C'est moi">
         ${SHM() ? `<input type="checkbox" data-hf="manager" ${h.manager ? 'checked' : ''} title="Responsable">` : '<span></span>'}
       </div>`).join('')}
@@ -3781,18 +3794,19 @@ $('#cfg').addEventListener('change', (e) => {
   const hr = el.closest('[data-hi]');
   if (hr && el.dataset.hf) {
     const h = D.settings.hierarchy[+hr.dataset.hi]; const f = el.dataset.hf;
-    if (f === 'me') { D.settings.me = h.id; save(); return renderConfig(); }
+    if (f === 'me') { D.settings.me = h.id; if (SHM() && isMgr() && !U.matOf(h)) setMat(h, SH().user); save(); return renderConfig(); }
+    if (f === 'mat') { setMat(h, U.matNorm(el.value, h.name)); save(); return renderConfig(); }
     h[f] = f === 'inNote' || f === 'manager' ? el.checked : el.value.trim();
     save(); return renderConfig();
   }
   const tr = el.closest('[data-ti]');
   if (tr && el.dataset.tf) {
     const mb = D.settings.team[+tr.dataset.ti]; const f = el.dataset.tf;
-    if (f === 'me') { D.settings.me = mb.id; if (SHM() && isMgr() && !mb.winUser) mb.winUser = SH().user; }
+    if (f === 'me') { D.settings.me = mb.id; if (SHM() && isMgr() && !U.matOf(mb)) setMat(mb, SH().user); }
+    else if (f === 'mat') setMat(mb, U.matNorm(el.value, mb.name));
     else if (f === 'manager') mb.manager = el.checked;
     else if (f === 'active') mb.active = el.checked;
     else if (f === 'name') mb.name = el.value.trim() || mb.name;
-    else if (f === 'initials') mb.initials = el.value.trim().toUpperCase();
     else mb[f] = el.value.trim();
     save(); return renderConfig();
   }

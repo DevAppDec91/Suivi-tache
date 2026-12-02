@@ -218,7 +218,7 @@
 <tr><td><code>16h</code>, <code>16h30</code>, <code>à 9:15</code></td><td>heure</td></tr>
 <tr><td><code>#Travail</code></td><td>thème (le début du nom suffit : <code>#admin</code>)</td></tr>
 <tr><td><code>@client</code></td><td>étiquette</td></tr>
-<tr><td><code>+Marie</code>, <code>+PM</code></td><td>attribuée à un membre de l'[[equipe|équipe]] (prénom, nom ou initiales)</td></tr>
+<tr><td><code>+Marie</code>, <code>+PM</code></td><td>attribuée à un membre de l'[[equipe|équipe]] (prénom, nom, initiales ou matricule)</td></tr>
 <tr><td><code>!</code> · <code>!!</code> · <code>!!!</code> (ou <code>!haute</code>)</td><td>priorité basse · moyenne · haute</td></tr>
 <tr><td><code>chaque jour</code>, <code>chaque jour ouvré</code>, <code>tous les lundis</code>, <code>toutes les 2 semaines</code>, <code>chaque mois</code>, <code>chaque trimestre</code>, <code>chaque semestre</code>, <code>chaque année</code></td><td>[[recurrence|récurrence]]</td></tr>
 <tr><td><code>ma journée</code></td><td>ajoute à [[ma-journee|Ma journée]]</td></tr></table>
@@ -246,7 +246,8 @@
 <p>Mes Tâches permet de suivre le travail d'une équipe : chaque tâche — et chaque <b>sous-tâche</b> — peut être attribuée à une ou plusieurs personnes.</p>
 <figure><img src="{{img}}/team-tasks.png" alt="Tâches et sous-tâches attribuées"><figcaption>Une tâche découpée en sous-tâches, chacune avec son responsable (initiales en couleur).</figcaption></figure>
 <h2>1. Composer l'équipe</h2>
-<p>[[configuration|Configuration]] → <b>👥 Équipe</b> → <b>＋ Ajouter un membre</b> (ou <b>Ajouter plusieurs noms…</b> pour coller une liste). Pour chaque personne : nom, initiales (calculées automatiquement si vide), couleur, fonction, e-mail.</p>
+<p>[[configuration|Configuration]] → <b>👥 Équipe</b> → <b>＋ Ajouter un membre</b> (ou <b>Ajouter plusieurs noms…</b> pour coller une liste). Pour chaque personne : nom, <b>matricule</b>, couleur, fonction, e-mail.</p>
+<p><b>Matricule</b> : 1<sup>re</sup> lettre du prénom + 1<sup>re</sup> lettre du nom + 6 chiffres (ex. <code>MD123456</code> pour Marie Dupont). Tapez seulement les 6 chiffres : les lettres sont ajoutées d'après le nom (vous pouvez aussi taper le matricule complet). Le champ passe en rouge si le format n'est pas respecté ou si le matricule est déjà utilisé. Le matricule sert aussi d'identifiant de session Windows : en version partagée, il permet de reconnaître chacun automatiquement. Les pastilles de couleur affichent les initiales du nom.</p>
 <ul><li><b>Moi</b> : cochez votre propre nom. Le filtre <b>👤 Mes tâches</b> apparaît alors partout, et « Ma journée » ne vous suggère que vos tâches et celles non attribuées.</li>
 <li><b>Actif</b> : décochez pour une personne qui a quitté l'équipe : elle n'est plus proposée, mais l'historique est conservé.</li></ul>
 <h2>Hiérarchie (4 niveaux)</h2>
@@ -265,7 +266,7 @@
 <p>[[configuration|Configuration]] → <b>👥 Groupes de personnes</b> : créez des groupes (ex. « Qualité », « Équipe de nuit ») et cochez leurs membres. Un groupe s'attribue comme une personne (bouton <b>👥 Nom du groupe</b> dans « Attribuée à », dans les sous-tâches et en sélection multiple) ; la tâche apparaît alors dans « Mes tâches » de chaque membre du groupe. Voir aussi la [[partage|version partagée]].</p>
 <h2>2. Attribuer une tâche</h2>
 <ul><li>Dans la [[fiche|fiche]] : champ <b>👥 Attribuée à</b>, cliquez sur une ou plusieurs personnes.</li>
-<li>Avec l'[[ajout-rapide|ajout rapide]] : <code>+Marie</code> (prénom, nom ou initiales) : <code>Préparer l'audit vendredi +Marie +PM</code>.</li>
+<li>Avec l'[[ajout-rapide|ajout rapide]] : <code>+Marie</code> (prénom, nom, initiales ou matricule) : <code>Préparer l'audit vendredi +Marie +PM</code>.</li>
 <li>Pour plusieurs tâches d'un coup : [[selection|sélection multiple]] → liste <b>👥 Attribuer…</b>.</li>
 <li>Dans le [[kanban|Kanban]] <b>par personne</b> : glissez une carte dans la colonne d'une autre personne.</li></ul>
 <h2>3. Découper en sous-tâches</h2>
@@ -462,7 +463,7 @@
 <h2>Mise en place</h2>
 <figure><img src="{{img}}/config-partage.png" alt="Onglet Partage"><figcaption>Configuration → onglet 🤝 Partage, une fois la version partagée activée.</figcaption></figure>
 <ol><li><b>Le responsable</b> (une seule fois) : [[configuration|Configuration]] → onglet <b>🤝 Partage</b> → choisissez le dossier commun (<i>Parcourir…</i>) → <b>Activer la version partagée…</b> → <b>Créer l'espace d'équipe</b>. Son équipe, sa hiérarchie, ses groupes et ses thèmes deviennent communs ; il choisit de partager ou non ses tâches et ses liens actuels.</li>
-<li>Dans Configuration → <b>👥 Équipe</b>, il coche <b>Resp.</b> pour les responsables et renseigne l'<b>identifiant Windows</b> de chacun (le nom de session, par exemple <code>jdupont</code>) : chaque collègue sera reconnu automatiquement.</li>
+<li>Dans Configuration → <b>👥 Équipe</b>, il coche <b>Resp.</b> pour les responsables et renseigne le <b>matricule</b> de chacun (par exemple <code>MD123456</code>, qui sert aussi à ouvrir la session Windows) : chaque collègue sera reconnu automatiquement.</li>
 <li><b>Chaque collègue</b> : même chemin → choisit <b>le même dossier</b> → <b>Rejoindre</b>. Ses tâches actuelles restent privées (sauf s'il choisit de les partager), ses documents et contacts sont ajoutés à ceux de l'équipe.</li>
 <li>Si l'application ne vous reconnaît pas, choisissez votre nom dans <b>Vous êtes</b> (onglet Partage).</li></ol>
 <h2>Mon espace</h2>
@@ -497,7 +498,7 @@
 <tr><td>Restaurer depuis la corbeille</td><td>—</td><td>✔</td></tr></table>
 <p>Les responsables sont désignés par la case <b>Resp.</b> dans Configuration → Équipe (ou Hiérarchie). Tant qu'aucun responsable n'est désigné, tout le monde a tous les droits. Vos tâches privées et vos liens personnels restent entièrement sous votre contrôle.</p>
 <h2>🔐 Identité et droits de responsable</h2>
-<p>Chacun est reconnu par sa <b>session Windows</b>. Renseignez l'<b>identifiant Windows</b> de chaque personne dans Configuration → Équipe : on ne peut alors plus se déclarer « Moi » à la place d'un collègue, et les droits de responsable ne sont accordés qu'à la session Windows d'un responsable. Tant qu'aucun responsable n'a d'identifiant Windows renseigné, un bandeau le rappelle.</p>
+<p>Chacun est reconnu par sa <b>session Windows</b>. Renseignez le <b>matricule</b> de chaque personne dans Configuration → Équipe (c'est aussi l'identifiant de sa session Windows) : on ne peut alors plus se déclarer « Moi » à la place d'un collègue, et les droits de responsable ne sont accordés qu'à la session Windows d'un responsable. Tant qu'aucun responsable n'a de matricule renseigné, un bandeau le rappelle.</p>
 <p class="warn">Ces droits sont vérifiés par l'application. Une personne qui a accès en écriture au dossier commun peut toujours modifier ses fichiers en dehors de Mes Tâches (explorateur, autre programme). Pour une vraie protection, demandez à votre service informatique de limiter les <b>droits NTFS</b> du dossier commun aux membres de l'équipe, et conservez les <b>sauvegardes</b> (voir ci-dessous).</p>
 <h2>💾 Sauvegardes, écritures bloquées et nettoyage</h2>
 <ul><li><b>Sauvegarde hebdomadaire</b> : l'application d'un responsable enregistre chaque semaine une copie de l'espace d'équipe dans le sous-dossier <code>sauvegardes</code> du dossier commun (8 dernières semaines). Onglet <b>🤝 Partage → 💾 Sauvegardes de l'équipe</b> : <i>Réintégrer les éléments disparus</i> remet en place les éléments présents dans la sauvegarde et absents du dossier (sans écraser les éléments existants).</li>
@@ -574,7 +575,7 @@
 <tr><td>🔔 Échéances &amp; rappels</td><td>Voir [[rappels|Rappels]].</td></tr>
 <tr><td>📊 Import Excel</td><td>Voir [[excel|Import et export Excel]].</td></tr>
 <tr><td>📅 Calendrier Outlook</td><td>Voir [[outlook|Outlook]].</td></tr>
-<tr><td>👥 Équipe</td><td>Membres (nom, initiales, couleur, fonction, e-mail, « Moi », actif) et réglages des sous-tâches. Voir [[equipe|Travail en équipe]].</td></tr>
+<tr><td>👥 Équipe</td><td>Membres (nom, matricule, couleur, fonction, e-mail, « Moi », actif) et réglages des sous-tâches. Voir [[equipe|Travail en équipe]].</td></tr>
 <tr><td>📇 Carnet d'adresses · ✉ Envoi de documents</td><td>Personnes à qui envoyer des documents (annuaire Outlook), modèle du mail. Voir [[carnet|Carnet d'adresses]].</td></tr>
 <tr><td>🏛 Hiérarchie</td><td>Les 4 niveaux (N+1 à N+4) et les réglages de la « Note associée » (intitulé, échéance, priorité). Voir [[equipe|Travail en équipe]].</td></tr>
 <tr><td>🌴 Jours non travaillés</td><td>Voir [[jours-non-travailles|Jours non travaillés]].</td></tr>
@@ -694,7 +695,7 @@
       })
       .replace(/\{\{img\}\}/g, imgBase || 'img');
   }
-  const HELP = { pages: P, byId, order, VIEW_PAGE, render, version: '3.2.0' };
+  const HELP = { pages: P, byId, order, VIEW_PAGE, render, version: '3.3.0' };
   if (typeof module !== 'undefined' && module.exports) module.exports = HELP;
   else window.HELP = HELP;
 })();

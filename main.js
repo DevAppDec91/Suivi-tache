@@ -209,7 +209,7 @@ function publicData() {
 let space = null;
 let pollTimer = null, watcher = null, watchT = null;
 const SH_ON = () => !!(space && space.enabled);
-/** Qui est l'utilisateur ? (membre choisi, sinon reconnu par son identifiant Windows) */
+/** Qui est l'utilisateur ? (membre choisi, sinon reconnu par son matricule = identifiant de session Windows) */
 const sameUser = (m) => !!(m && m.winUser && String(m.winUser).trim().toLowerCase() === WIN_USER.toLowerCase());
 /**
  * Qui est l'utilisateur ? Version partagée : on ne peut pas se déclarer à la place d'une personne
