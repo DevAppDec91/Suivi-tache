@@ -1,7 +1,7 @@
 {
   "name": "suivi-tache",
   "productName": "Mes Taches",
-  "version": "3.1.0",
+  "version": "3.2.0",
   "description": "Gestionnaire de tâches portable pour Windows : échéances, rappels, Gantt, Kanban, équipe, Outlook, liens utiles",
   "main": "main.js",
   "author": {
@@ -11,7 +11,8 @@
   "license": "MIT",
   "scripts": {
     "start": "electron .",
-    "check": "node --check main.js && node --check shared.js && node --check preload.js && node --check renderer/app.js && node --check renderer/common.js && node -e \"require('./renderer/help/content.js')\"",
+    "test": "node --test tests/shared.test.js tests/common.test.js",
+    "check": "node --check main.js && node --check shared.js && node --check excel-worker.js && node --check preload.js && node --check renderer/app.js && node --check renderer/common.js && node -e \"require('./renderer/help/content.js')\"",
     "build:win": "electron-builder --win dir --x64 --publish never",
     "build:portable": "electron-builder --win portable --x64 --publish never",
     "build:chm": "node tools/build-chm.js dist-help/chm"
@@ -20,8 +21,8 @@
     "xlsx": "0.18.5"
   },
   "devDependencies": {
-    "electron": "^33.0.0",
-    "electron-builder": "^25.0.0"
+    "electron": "^45.6.0",
+    "electron-builder": "^26.18.0"
   },
   "build": {
     "appId": "fr.mestaches.app",
@@ -34,6 +35,7 @@
     "files": [
       "main.js",
       "shared.js",
+      "excel-worker.js",
       "preload.js",
       "renderer/**",
       "assets/**",
@@ -64,6 +66,12 @@
       "splashImage": false
     },
     "executableName": "MesTaches",
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "onlyLoadAppFromAsar": true
+    },
     "copyright": "© 2026 decmike91 — licence MIT"
   },
   "homepage": "https://github.com/decmike91/suivi-tache",

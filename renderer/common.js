@@ -329,7 +329,9 @@
     if (!a.length) return !(sh && sh.enabled) || !t._cu || t._cu === sh.user;
     return me ? U.concerns(settings, t, me) : !(sh && sh.enabled);
   };
-  U.avatar = (m, size) => m ? `<span class="av" style="--c:${m.color};${size ? `--s:${size}px` : ''}" title="${U.esc(m.name)}${m.role ? ' — ' + U.esc(m.role) : ''}">${U.esc(m.initials || U.initials(m.name))}</span>` : '';
+  /** Couleur sûre pour un attribut style (seules les couleurs #hex passent). */
+  U.safeColor = (c, def = '#64748b') => (/^#[0-9a-f]{3,8}$/i.test(String(c || '')) ? c : def);
+  U.avatar = (m, size) => m ? `<span class="av" style="--c:${U.safeColor(m.color)};${size ? `--s:${size}px` : ''}" title="${U.esc(m.name)}${m.role ? ' — ' + U.esc(m.role) : ''}">${U.esc(m.initials || U.initials(m.name))}</span>` : '';
   U.avatars = (settings, ids, size, max) => {
     ids = ids || [];
     // groupe hiérarchie complet → une seule pastille
@@ -341,7 +343,7 @@
     }
     // groupes de personnes → une pastille par groupe
     for (const g of (settings.groups || []).filter((x) => ids.includes(x.id))) {
-      group += `<span class="hgroup grp" style="--c:${g.color || '#64748b'}" title="Groupe ${U.esc(g.name)} : ${U.esc(U.groupMembers(settings, g.id).map((m) => m.name).join(', '))}">👥 ${U.esc(g.name)}</span>`;
+      group += `<span class="hgroup grp" style="--c:${U.safeColor(g.color)}" title="Groupe ${U.esc(g.name)} : ${U.esc(U.groupMembers(settings, g.id).map((m) => m.name).join(', '))}">👥 ${U.esc(g.name)}</span>`;
     }
     const ms = ids.map((id) => U.memberOf(settings, id)).filter(Boolean);
     max = max || 4;

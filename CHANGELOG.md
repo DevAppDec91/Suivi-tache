@@ -1,5 +1,15 @@
 # Historique des versions
 
+## 3.2.0 — corrections et sécurité (audit du code)
+- **Version partagée — fiabilité** : une modification qui ne peut pas être écrite dans le dossier commun (fichier verrouillé, droits) n'est plus jamais perdue : elle est retentée automatiquement, signalée après plusieurs échecs, et peut être abandonnée depuis l'onglet Partage. Un élément supprimé ou rendu privé par un collègue n'est plus recréé par une modification simultanée sur un autre poste. Deux responsables qui créent l'espace en même temps ne s'écrasent plus (le second le rejoint).
+- **Sauvegardes de l'équipe** : copie hebdomadaire de l'espace commun (8 semaines) et réintégration des éléments disparus (onglet Partage, responsables). Nettoyage automatique des propositions traitées (> 90 jours) et de la corbeille (> 180 jours).
+- **Identité** : on ne peut plus se déclarer « Moi » à la place d'une personne dont l'identifiant Windows est renseigné ; les droits de responsable sont liés à la session Windows. Bandeau d'avertissement tant qu'aucun responsable n'a d'identifiant Windows.
+- **Sécurité** : confirmation avant de lancer un programme ou un script ajouté par un collègue (lien commun, document, pièce jointe), lancement sans interpréteur de commandes, protection contre la navigation de l'application vers une page externe, couleurs du dossier commun vérifiées, lecture des fichiers Excel isolée dans un processus séparé (et interrompue au bout de 30 s), moteur **Electron 45** (correctifs de sécurité de Chromium) et options de durcissement de l'exécutable.
+- **Données personnelles** : si le fichier de données est illisible au démarrage, la dernière sauvegarde quotidienne valide est restaurée automatiquement (le fichier abîmé est conservé) ; un échec d'enregistrement est signalé et retenté.
+- Corrections : une mise à jour reçue de l'équipe n'efface plus une saisie en cours ; l'affichage d'une absence ne la modifie plus (plus de fausses modifications envoyées à l'équipe) ; Ctrl+F dans Mes tâches / Mails / Mes liens ; le réglage « Ne pas afficher le chemin » d'un lien commun est bien conservé ; recherche Outlook d'un nom avec apostrophe (O'Brien) ; dates des tâches d'exemple en heure locale.
+- Tests automatiques (`npm test`) exécutés à chaque publication.
+- Mise à jour : remplacer **tout le dossier** de l'application (nouveau moteur Electron) ; le dossier `MesTaches-data` est conservé.
+
 ## 3.1.0
 - **Approbation des modifications** : les ajouts et modifications de tâches d'équipe par un membre deviennent des **propositions** (regroupées par tâche et par auteur), appliquées seulement quand un responsable les approuve. Menu **✅ Approbations** (avant → après, approuver, refuser avec motif, tout approuver), badge ⏳ sur les tâches, bloc d'approbation dans la fiche, « Mes propositions » et notification de la décision à l'auteur. Réglages : activer, nouvelles tâches, dispenses (avancement/étapes, terminer, notes/pièces jointes).
 - **Attribution réservée aux responsables** (fiche, sous-tâches, sélection multiple, Kanban par personne, ajout rapide).

@@ -13,7 +13,7 @@
 
 Si vous aviez déjà des données : copiez votre ancien dossier `MesTaches-data` à côté de `MesTaches.exe`.
 
-**Mises à jour** : quittez l'appli, téléchargez la nouvelle version depuis https://github.com/decmike91/suivi-tache/releases **dans le dossier exclu**, décompressez-la par-dessus (le dossier `MesTaches-data` est conservé), relancez.
+**Mises à jour** : quittez l'appli, téléchargez la nouvelle version depuis https://github.com/decmike91/suivi-tache/releases **dans le dossier exclu**, décompressez-la par-dessus (le dossier `MesTaches-data` est conservé), relancez. Pour la 3.2.0, remplacez **tout le dossier** (nouveau moteur Electron), pas seulement `resources\app.asar`.
 
 ## En arrière-plan
 - Fermer la fenêtre ne quitte pas l'application : elle reste dans la **zone de notification** (près de l'horloge ; si l'icône est masquée, cliquez sur `^` et glissez-la dans la barre). L'icône affiche un point rouge s'il y a des tâches en retard ou dues aujourd'hui.
@@ -51,6 +51,8 @@ Toute l'équipe travaille sur les mêmes tâches, le même planning, les mêmes 
 - Tout le monde ajoute et modifie les tâches d'équipe, mais ces changements sont **soumis à l'approbation** d'un responsable (menu ✅ Approbations) ; seuls les **responsables attribuent** les tâches, suppriment, archivent et gèrent l'équipe. Chaque modification est tracée (🕘 Historique) et les suppressions vont dans une **corbeille** restaurable.
 - **Absences et contraintes** : journée en 5 créneaux (8 h 30 – 17 h, réglable), liste des absences/contraintes dans Configuration → 🌴 Absences, commentaire, coche « pris en compte » par un responsable, feuille d'absence PDF (modèle provisoire).
 - Hors réseau, l'application continue avec la dernière version connue ; les modifications partent au retour du réseau.
+- Une modification qui n'arrive pas à être écrite dans le dossier commun n'est jamais perdue (nouvel essai automatique). Un responsable enregistre chaque semaine une **sauvegarde** de l'espace d'équipe (sous-dossier `sauvegardes`, 8 semaines).
+- Les droits (responsables, approbation) sont vérifiés par l'application : pour une vraie protection, limitez aussi les **droits NTFS** du dossier commun aux membres de l'équipe.
 
 ## Fiche d'une tâche
 Priorité, étiquettes, jalon, Ma journée, couleur de barre + onglets :

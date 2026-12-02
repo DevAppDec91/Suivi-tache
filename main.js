@@ -23,7 +23,10 @@ const PORTABLE_FILE = process.env.PORTABLE_EXECUTABLE_FILE;
 // Données à côté du programme (même si l'exécutable Electron officiel n'est pas renommé)
 const IN_ASAR = /\.asar([\\/]|$)/.test(__dirname);
 const APP_DIR = PORTABLE_DIR || ((app.isPackaged || IN_ASAR) ? path.dirname(process.execPath) : __dirname);
-const BASE_DIR = process.env.MT_DATA_DIR || path.join(APP_DIR, 'MesTaches-data');
+// Les variables MT_* (tests automatiques) ne sont prises en compte qu'en développement, jamais dans l'exe distribué.
+const DEV = !(app.isPackaged || IN_ASAR);
+const TEST_ENV = (k) => (DEV ? process.env[k] : undefined);
+const BASE_DIR = TEST_ENV('MT_DATA_DIR') || path.join(APP_DIR, 'MesTaches-data');
 try { fs.mkdirSync(BASE_DIR, { recursive: true }); } catch (e) { /* ignore */ }
 // %MTDATA% = dossier de données (documents copiés dans MesTaches-data\Documents, chemins portables)
 process.env.MTDATA = BASE_DIR;
@@ -36,12 +39,12 @@ app.setAppUserModelId(APP_ID);
 
 // ---------------------------------------------------------------- Données
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
-const WIN_USER = (() => { if (process.env.MT_USER) return process.env.MT_USER; try { return os.userInfo().username || process.env.USERNAME || 'utilisateur'; } catch (_) { return process.env.USERNAME || 'utilisateur'; } })();
+const WIN_USER = (() => { if (TEST_ENV('MT_USER')) return TEST_ENV('MT_USER'); try { return os.userInfo().username || process.env.USERNAME || 'utilisateur'; } catch (_) { return process.env.USERNAME || 'utilisateur'; } })();
 const COMPUTER = (() => { try { return os.hostname(); } catch (_) { return ''; } })();
 
 function defaultData() {
   const t = new Date();
-  const iso = (d) => d.toISOString().slice(0, 10);
+  const iso = (d) => localISODate(d);
   const add = (n) => { const d = new Date(t); d.setDate(d.getDate() + n); return iso(d); };
   return {
     version: 1,
@@ -127,24 +130,39 @@ function deepMerge(base, extra) {
 }
 
 let db;
+let startupNotice = null; // message à afficher au démarrage (données restaurées…)
+function normalizeData(raw) {
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.tasks)) throw new Error('contenu inattendu');
+  const def = defaultData();
+  const d = { ...def, ...raw, settings: deepMerge(def.settings, raw.settings || {}) };
+  d.reminderLog = d.reminderLog || {};
+  d.meetings = Array.isArray(d.meetings) ? d.meetings : [];
+  d.links = Array.isArray(d.links) ? d.links : [];
+  d.docs = Array.isArray(d.docs) ? d.docs : [];
+  d.contacts = Array.isArray(d.contacts) ? d.contacts : [];
+  d.absences = Array.isArray(d.absences) ? d.absences : [];
+  d.proposals = Array.isArray(d.proposals) ? d.proposals : [];
+  d.personal = d.personal && typeof d.personal === 'object' ? d.personal : { tasks: {} };
+  d.personal.tasks = d.personal.tasks || {};
+  return d;
+}
 function loadData() {
-  try {
-    if (fs.existsSync(DATA_FILE)) {
-      const raw = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
-      const def = defaultData();
-      db = { ...def, ...raw, settings: deepMerge(def.settings, raw.settings || {}) };
-      db.reminderLog = db.reminderLog || {};
-      db.meetings = db.meetings || [];
-      db.docs = Array.isArray(db.docs) ? db.docs : [];
-      db.contacts = Array.isArray(db.contacts) ? db.contacts : [];
-      db.absences = Array.isArray(db.absences) ? db.absences : [];
-      db.proposals = Array.isArray(db.proposals) ? db.proposals : [];
-      db.personal = db.personal && typeof db.personal === 'object' ? db.personal : { tasks: {} };
-      db.personal.tasks = db.personal.tasks || {};
-      return;
+  if (!fs.existsSync(DATA_FILE)) { db = defaultData(); saveData(); return; }
+  try { db = normalizeData(JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'))); return; } catch (e) {
+    const keep = DATA_FILE + '.corrompu-' + Date.now();
+    try { fs.copyFileSync(DATA_FILE, keep); } catch (_) { /* ignore */ }
+    // fichier illisible : on repart de la sauvegarde quotidienne valide la plus récente
+    let files = [];
+    try { files = fs.readdirSync(BACKUP_DIR).filter((n) => /^data-.*\.json$/.test(n)).sort().reverse(); } catch (_) { /* pas de sauvegarde */ }
+    for (const f of files) {
+      try {
+        db = normalizeData(JSON.parse(fs.readFileSync(path.join(BACKUP_DIR, f), 'utf8')));
+        startupNotice = { type: 'erreur', text: `Le fichier de données était illisible : la sauvegarde du ${f.slice(5, 15).split('-').reverse().join('/')} a été restaurée. Le fichier abîmé est conservé (${path.basename(keep)}).` };
+        writeNow();
+        return;
+      } catch (_) { /* sauvegarde suivante */ }
     }
-  } catch (e) {
-    try { fs.copyFileSync(DATA_FILE, DATA_FILE + '.corrompu-' + Date.now()); } catch (_) { /* ignore */ }
+    startupNotice = { type: 'erreur', text: `Le fichier de données était illisible et aucune sauvegarde n'a pu être relue : l'application repart de zéro. Le fichier abîmé est conservé (${path.basename(keep)}).` };
   }
   db = defaultData();
   saveData();
@@ -162,8 +180,15 @@ function writeNow() {
     const tmp = DATA_FILE + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(out, null, 2), 'utf8');
     fs.renameSync(tmp, DATA_FILE);
-  } catch (e) { console.error('Sauvegarde impossible', e); }
+    if (saveFailed) { saveFailed = false; sendNotice([{ type: 'info', text: 'Enregistrement rétabli.' }]); }
+  } catch (e) {
+    console.error('Sauvegarde impossible', e);
+    if (!saveFailed) sendNotice([{ type: 'erreur', text: 'Impossible d\'enregistrer vos données (' + e.message + '). Nouvel essai à la prochaine modification : ne fermez pas l\'application avant le retour à la normale.' }]);
+    saveFailed = true;
+    clearTimeout(saveRetry); saveRetry = setTimeout(() => { if (saveFailed) writeNow(); }, 30000);
+  }
 }
+let saveFailed = false, saveRetry = null;
 function dailyBackup() {
   try {
     fs.mkdirSync(BACKUP_DIR, { recursive: true });
@@ -185,20 +210,29 @@ let space = null;
 let pollTimer = null, watcher = null, watchT = null;
 const SH_ON = () => !!(space && space.enabled);
 /** Qui est l'utilisateur ? (membre choisi, sinon reconnu par son identifiant Windows) */
+const sameUser = (m) => !!(m && m.winUser && String(m.winUser).trim().toLowerCase() === WIN_USER.toLowerCase());
+/**
+ * Qui est l'utilisateur ? Version partagée : on ne peut pas se déclarer à la place d'une personne
+ * dont l'identifiant Windows est renseigné et différent ; les droits de responsable ne sont accordés
+ * qu'à la session Windows d'un responsable (identifiant renseigné dans l'équipe).
+ */
 function identity() {
   const s = db.settings;
   const ppl = U.people(s);
   let me = ppl.find((m) => m.id === s.me);
-  if (!me) me = ppl.find((m) => m.winUser && String(m.winUser).toLowerCase() === WIN_USER.toLowerCase());
+  if (SH_ON() && me && me.winUser && !sameUser(me)) me = null;
+  if (!me) me = ppl.find(sameUser) || null;
   const managers = ppl.filter((m) => m.manager);
-  return { user: WIN_USER, meId: me ? me.id : '', name: me ? me.name : WIN_USER, isManager: !SH_ON() || !managers.length || !!(me && me.manager), managers: managers.length,
+  const bound = managers.filter((m) => m.winUser);
+  const isManager = !SH_ON() || !bound.length || managers.some(sameUser);
+  return { user: WIN_USER, meId: me ? me.id : '', name: me ? me.name : WIN_USER, isManager, managers: managers.length, managersBound: bound.length,
     approval: s.approval || { enabled: true, newTasks: true, exempt: [] }, hierIds: U.hierIds(s) };
 }
 function sharedInfo() {
   const id = identity();
   const st = space ? space.status : {};
-  return { enabled: SH_ON(), folder: SH_ON() ? space.folder : (db.settings.shared || {}).folder || '', online: !!st.online, pending: st.pending || 0, lastSync: st.lastSync || null, error: st.error || null,
-    user: WIN_USER, computer: COMPUTER, meId: id.meId, name: id.name, isManager: id.isManager, managers: id.managers, counts: SH_ON() ? space.counts() : null };
+  return { enabled: SH_ON(), folder: SH_ON() ? space.folder : (db.settings.shared || {}).folder || '', online: !!st.online, pending: st.pending || 0, blocked: st.blocked || 0, blockedError: st.blockedError || null, lastSync: st.lastSync || null, error: st.error || null,
+    user: WIN_USER, computer: COMPUTER, meId: id.meId, name: id.name, isManager: id.isManager, managers: id.managers, managersBound: id.managersBound, counts: SH_ON() ? space.counts() : null };
 }
 /** Sépare personnel / commun avant l'écriture ; renvoie le contenu du fichier personnel. */
 function stageShared() {
@@ -210,7 +244,7 @@ function stageShared() {
       if (!isShared(kind, t)) continue;
       ids.add(t.id);
       const p = {};
-      for (const k of PERSONAL_FIELDS[kind]) if (t[k] !== undefined && t[k] !== null && t[k] !== false && !(Array.isArray(t[k]) && !t[k].length)) p[k] = t[k];
+      for (const k of PERSONAL_FIELDS[kind]) if (t[k] !== undefined && t[k] !== null && !(Array.isArray(t[k]) && !t[k].length) && !(t[k] === false && k !== 'showTarget')) p[k] = t[k];
       if (Object.keys(p).length) pt[t.id] = p; else delete pt[t.id];
     }
     for (const k of Object.keys(pt)) if (!ids.has(k)) delete pt[k];
@@ -219,8 +253,8 @@ function stageShared() {
   db.personal.linkOrder = db.links.filter((l) => l.common).map((l) => l.id);
   const r = space.stage(db, identity());
   if (r.rejected.length) {
-    const why = { delete: 'Seuls les responsables peuvent supprimer', archive: 'Seuls les responsables peuvent archiver', unshare: 'Seuls l\'auteur ou un responsable peuvent rendre privé', settings: 'Seuls les responsables peuvent modifier ces réglages de l\'équipe', gone: 'Élément supprimé entre-temps par un responsable', assign: 'Seuls les responsables peuvent attribuer les tâches', ack: 'Seul un responsable peut cocher « pris en compte »', approval: 'Seuls les responsables approuvent les propositions' };
-    const msgs = [...new Set(r.rejected.map((x) => why[x.reason] + (x.kind === 'settings' ? '' : ` : « ${x.title} »`)))];
+    const why = { delete: 'Seuls les responsables peuvent supprimer', gone_soft: 'Supprimé ou rendu privé entre-temps par un collègue', archive: 'Seuls les responsables peuvent archiver', unshare: 'Seuls l\'auteur ou un responsable peuvent rendre privé', settings: 'Seuls les responsables peuvent modifier ces réglages de l\'équipe', gone: 'Élément supprimé entre-temps par un responsable', assign: 'Seuls les responsables peuvent attribuer les tâches', ack: 'Seul un responsable peut cocher « pris en compte »', approval: 'Seuls les responsables approuvent les propositions' };
+    const msgs = [...new Set(r.rejected.map((x) => (why[x.reason + (x.soft && x.reason === 'gone' ? '_soft' : '')] || why[x.reason]) + (x.kind === 'settings' ? '' : ` : « ${x.title} »`)))];
     sendNotice(msgs.slice(0, 3).map((text) => ({ type: 'refus', text })));
   }
   if (r.proposed && r.proposed.length) {
@@ -234,6 +268,17 @@ function stageShared() {
     settings: { ...db.settings, ...Object.fromEntries(shKeys.map((k) => [k, db.settings[k]])) } };
 }
 /** Recompose la vue : éléments personnels + éléments communs (avec les réglages personnels par tâche). */
+/** Les couleurs venant du dossier commun sont injectées dans des styles : seules les couleurs #hex sont acceptées. */
+const HEX_COLOR = /^#[0-9a-f]{3,8}$/i;
+function cleanColors(v, depth = 0) {
+  if (depth > 6 || !v || typeof v !== 'object') return v;
+  if (Array.isArray(v)) { v.forEach((x) => cleanColors(x, depth + 1)); return v; }
+  for (const k of Object.keys(v)) {
+    if (/colou?r$/i.test(k) && typeof v[k] !== 'object') { if (!HEX_COLOR.test(String(v[k]))) delete v[k]; }
+    else cleanColors(v[k], depth + 1);
+  }
+  return v;
+}
 function rebuildShared() {
   if (!SH_ON()) return;
   const v = space.view();
@@ -245,8 +290,11 @@ function rebuildShared() {
   db.tasks = [...db.tasks.filter((t) => t.private && !tIds.has(t.id)), ...v.tasks.map(ov('tasks'))];
   db.links = [...db.links.filter((l) => !l.common && !lIds.has(l.id)), ...links];
   db.docs = v.docs.map(ov('docs')); db.contacts = v.contacts.map(ov('contacts')); db.absences = v.absences; db.proposals = v.proposals || [];
-  for (const k of Object.keys(SHARED_SETTINGS)) if (v.settings[k] !== undefined) db.settings[k] = v.settings[k];
-  if (!db.settings.me) { const id = identity(); if (id.meId) db.settings.me = id.meId; }
+  for (const k of Object.keys(SHARED_SETTINGS)) if (v.settings[k] !== undefined) db.settings[k] = cleanColors(JSON.parse(JSON.stringify(v.settings[k])));
+  for (const list of [db.tasks, db.links, db.docs, db.contacts, db.absences]) cleanColors(list);
+  // « moi » ne peut pas désigner quelqu'un d'autre que la session Windows
+  const id = identity();
+  if (id.meId !== db.settings.me && (id.meId || db.settings.me)) db.settings.me = id.meId;
 }
 function sendNotice(list) { if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send('shared-notice', list); }
 function onRemoteChange() {
@@ -291,7 +339,7 @@ function watchIfOnline() {
   if (watcher || !SH_ON() || !space.status.online) return;
   try {
     watcher = fs.watch(space.folder, { recursive: true }, (_ev, name) => {
-      if (!name || /\.tmp$|journal/i.test(name)) return;
+      if (!name || /\.tmp$|journal|sauvegardes|corbeille/i.test(name)) return;
       clearTimeout(watchT); watchT = setTimeout(() => space.poll(), 700);
     });
     watcher.on('error', () => { try { watcher.close(); } catch (_) { /* ignore */ } watcher = null; });
@@ -348,14 +396,28 @@ function createMainWindow(show) {
   });
   mainWin.removeMenu();
   mainWin.loadFile(path.join(__dirname, 'renderer', 'index.html'));
-  mainWin.once('ready-to-show', () => { if (show) mainWin.show(); });
+  mainWin.once('ready-to-show', () => {
+    if (show) mainWin.show();
+    if (startupNotice) { const n = startupNotice; startupNotice = null; dialog.showMessageBox({ type: 'warning', title: 'Mes Tâches', message: 'Données restaurées', detail: n.text }); }
+  });
   mainWin.on('close', (e) => {
     if (!isQuitting && db.settings.general.closeToTray) { e.preventDefault(); mainWin.hide(); }
   });
   mainWin.on('closed', () => { mainWin = null; if (!isQuitting && !db.settings.general.closeToTray) quitApp(); });
   mainWin.webContents.setWindowOpenHandler(({ url }) => { openExternalSafe(url); return { action: 'deny' }; });
-  mainWin.webContents.on('will-navigate', (e, url) => { if (!url.startsWith('file://')) { e.preventDefault(); openExternalSafe(url); } });
 }
+// Navigation : les fenêtres de l'application ne peuvent afficher que ses propres pages. Un lien vers une page
+// locale ou réseau (file://…) ne doit jamais s'ouvrir dans une fenêtre qui a accès aux fonctions de l'application.
+const APP_URL = require('url').pathToFileURL(path.join(__dirname, 'renderer')).href + '/';
+app.on('web-contents-created', (_e, wc) => {
+  wc.on('will-navigate', (e, url) => {
+    if (url.startsWith(APP_URL)) return;
+    e.preventDefault();
+    if (!/^file:/i.test(url)) openExternalSafe(url);
+  });
+  wc.on('will-attach-webview', (e) => e.preventDefault());
+  wc.setWindowOpenHandler(({ url }) => { openExternalSafe(url); return { action: 'deny' }; });
+});
 
 function showMain(view) {
   if (!mainWin) createMainWindow(true);
@@ -937,44 +999,18 @@ function scheduleOutlook() {
 }
 
 // ---------------------------------------------------------------- Excel
-function excelSerialToISO(n) {
-  const d = XLSX.SSF.parse_date_code(Math.round(n * 1440) / 1440);
-  if (!d) return '';
-  const p = (x) => String(x).padStart(2, '0');
-  const base = `${d.y}-${p(d.m)}-${p(d.d)}`;
-  return (d.H || d.M) ? `${base}T${p(d.H)}:${p(d.M)}` : base;
-}
-
+/** Lecture isolée du classeur (voir excel-worker.js), interrompue au bout de 30 s. */
 function readWorkbook(file) {
-  const wb = XLSX.read(fs.readFileSync(file), { type: 'buffer', cellDates: false, cellNF: true, raw: true });
-  const sheets = wb.SheetNames.map((name) => {
-    const ws = wb.Sheets[name];
-    const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '', blankrows: false });
-    // détection de la ligne d'en-tête : première ligne avec au moins 2 cellules texte
-    let hi = rows.findIndex((r) => r.filter((c) => typeof c === 'string' && c.trim()).length >= 2);
-    if (hi < 0) hi = 0;
-    const headers = (rows[hi] || []).map((h, i) => String(h || '').trim() || `Colonne ${i + 1}`);
-    // repérer les cellules au format date pour convertir les numéros de série
-    const range = XLSX.utils.decode_range(ws['!ref'] || 'A1');
-    const dateCols = new Set();
-    for (let c = range.s.c; c <= range.e.c; c++) {
-      for (let r = range.s.r + hi + 1; r <= Math.min(range.e.r, range.s.r + hi + 30); r++) {
-        const cell = ws[XLSX.utils.encode_cell({ r, c })];
-        if (cell && cell.t === 'n' && cell.z && XLSX.SSF.is_date(cell.z)) { dateCols.add(c - range.s.c); break; }
-      }
-    }
-    const data = rows.slice(hi + 1).map((r) => {
-      const o = {};
-      headers.forEach((h, i) => {
-        let v = r[i];
-        if (typeof v === 'number' && dateCols.has(i)) v = excelSerialToISO(v);
-        o[h] = v;
-      });
-      return o;
-    }).filter((o) => Object.values(o).some((v) => String(v).trim() !== ''));
-    return { name, headers, rows: data, dateCols: [...dateCols].map((i) => headers[i]) };
+  const { utilityProcess } = require('electron');
+  return new Promise((resolve, reject) => {
+    const child = utilityProcess.fork(path.join(__dirname, 'excel-worker.js'), [], { serviceName: 'Lecture Excel', stdio: 'ignore' });
+    let done = false;
+    const end = (fn, v) => { if (done) return; done = true; clearTimeout(t); try { child.kill(); } catch (_) { /* ignore */ } fn(v); };
+    const t = setTimeout(() => end(reject, new Error('Lecture du fichier Excel trop longue : fichier trop gros ou invalide')), 30000);
+    child.on('message', (m) => (m && m.ok ? end(resolve, m.data) : end(reject, new Error((m && m.error) || 'Fichier Excel illisible'))));
+    child.on('exit', (code) => end(reject, new Error('Lecture du fichier Excel interrompue (' + code + ')')));
+    child.postMessage({ file });
   });
-  return { file: path.basename(file), sheets };
 }
 
 function writeTemplate(file) {
@@ -1140,30 +1176,88 @@ function resolveShortcut(p) {
   } catch (e) { return null; }
 }
 
+/** Extensions qui lancent un programme ou un script. */
+const EXEC_EXT = /\.(exe|com|bat|cmd|ps1|psm1|vbs|vbe|js|jse|wsf|wsh|msi|msp|scr|hta|cpl|msc|jar|lnk|appref-ms|reg|pif|application|url)$/i;
+/** Caractères interprétés par l'interpréteur de commandes Windows (enchaînement, redirection, variables). */
+const CMD_META = /[&|<>^%!\r\n]/;
+/** Découpe une ligne d'arguments à la manière de Windows (guillemets). */
+function splitArgs(str) {
+  const out = []; let cur = '', quoted = false, has = false;
+  for (const c of String(str || '')) {
+    if (c === '"') { quoted = !quoted; has = true; continue; }
+    if (!quoted && /\s/.test(c)) { if (has || cur) { out.push(cur); cur = ''; has = false; } continue; }
+    cur += c;
+  }
+  if (has || cur) out.push(cur);
+  return out;
+}
+/** L'élément vient-il de l'équipe (lien commun, document, pièce jointe d'une tâche d'équipe) ? Renvoie son auteur. */
+function sharedOrigin(link, target) {
+  if (!SH_ON()) return null;
+  const tgt = String(target || '').toLowerCase();
+  const same = (x) => (link.id && x.id === link.id) || expandEnv(x.target || x.file || '').trim().toLowerCase() === tgt;
+  const l = db.links.find((x) => x.common && same(x)); if (l) return l._cby || l._by || 'un collègue';
+  const d = (db.docs || []).find((x) => same(x)); if (d) return d._cby || d._by || 'un collègue';
+  for (const t of db.tasks) { if (t.private) continue; const a = (t.attachments || []).find(same); if (a) return t._by || t._cby || 'un collègue'; }
+  return null;
+}
+/**
+ * Ouvre un lien. Les programmes sont lancés directement (jamais via l'interpréteur de commandes,
+ * pour qu'un argument ne puisse pas enchaîner une autre commande) ; un programme ou un script
+ * venant de l'équipe demande une confirmation.
+ */
 async function openLink(link) {
+  link = link || {};
   const target = expandEnv(link.target).trim();
   if (!target) return { ok: false, error: 'Cible vide' };
   if (link.type === 'web' || /^[a-z][a-z0-9+.-]*:\/\//i.test(target) || /^mailto:/i.test(target)) {
     const url = /^[a-z][a-z0-9+.-]*:/i.test(target) ? target : 'https://' + target;
+    if (/^file:/i.test(url)) return { ok: false, error: 'Adresse non autorisée' };
     await openExternalSafe(url);
     return { ok: true };
   }
-  // application avec arguments (issue d'un raccourci)
-  if (link.type === 'appli' && link.args && process.platform === 'win32') {
+  const args = link.type === 'appli' ? expandEnv(link.args || '').trim() : '';
+  const exec = link.type === 'appli' || EXEC_EXT.test(target);
+  if (exec) {
+    const by = sharedOrigin(link, target);
+    if (by) {
+      db.personal = db.personal || {};
+      const trusted = (db.personal.trusted = db.personal.trusted || {});
+      const key = (target + '|' + args).toLowerCase();
+      if (!trusted[key]) {
+        const r = await dialog.showMessageBox(mainWin && !mainWin.isDestroyed() ? mainWin : undefined, {
+          type: 'warning', buttons: ['Lancer', 'Annuler'], defaultId: 1, cancelId: 1, noLink: true,
+          title: 'Mes Tâches — lancer un programme',
+          message: 'Cet élément partagé par l\'équipe lance un programme ou un script.',
+          detail: `${target}${args ? ' ' + args : ''}\n\nAjouté ou modifié par : ${by}.\nNe lancez que des programmes que vous connaissez.`,
+          checkboxLabel: 'Ne plus demander pour ce programme sur ce poste'
+        });
+        if (r.response !== 0) return { ok: false, canceled: true, error: 'Annulé' };
+        if (r.checkboxChecked) { trusted[key] = new Date().toISOString(); saveData(); }
+      }
+    }
+  }
+  if (process.platform === 'win32' && link.type === 'appli' && (args || !/[\\/]/.test(target))) {
+    const ext = path.extname(target).toLowerCase();
+    const script = ext === '.bat' || ext === '.cmd';
+    if (script && (CMD_META.test(target) || CMD_META.test(args))) return { ok: false, error: 'Caractères non autorisés (& | < > ^ % !) dans le chemin ou les arguments du script' };
+    if (!script && !/[\\/]/.test(target) && CMD_META.test(target)) return { ok: false, error: 'Nom de programme non valide' };
+    const cwd0 = expandEnv(link.cwd || '') || (/[\\/]/.test(target) ? path.dirname(target) : '');
+    const cwd = cwd0 && fs.existsSync(cwd0) ? cwd0 : undefined;
     return new Promise((resolve) => {
       try {
-        const cwd = expandEnv(link.cwd || '') || path.dirname(target);
-        const child = require('child_process').spawn(`"${target}" ${expandEnv(link.args)}`, { shell: true, cwd: fs.existsSync(cwd) ? cwd : undefined, detached: true, stdio: 'ignore', windowsHide: false });
-        child.on('error', (e) => resolve({ ok: false, error: e.message }));
+        const cp = require('child_process');
+        // .bat / .cmd : cmd.exe est obligatoire, mais les caractères spéciaux ont été refusés ci-dessus
+        const child = script
+          ? cp.spawn('cmd.exe', ['/d', '/c', target, ...splitArgs(args)], { cwd, detached: true, stdio: 'ignore' })
+          : cp.spawn(target, splitArgs(args), { cwd, detached: true, stdio: 'ignore', shell: false });
+        child.on('error', async (e) => {
+          if (e.code === 'ENOENT' && !args) { const err = await shell.openPath(target); return resolve(err ? { ok: false, error: err } : { ok: true }); }
+          resolve({ ok: false, error: e.message });
+        });
         child.unref();
-        setTimeout(() => resolve({ ok: true }), 300);
+        setTimeout(() => resolve({ ok: true }), 400);
       } catch (e) { resolve({ ok: false, error: e.message }); }
-    });
-  }
-  if (link.type === 'appli' && !/[\\/]/.test(target) && process.platform === 'win32') {
-    // commande simple (calc.exe, notepad, ...) — lancée via le shell Windows
-    return new Promise((resolve) => {
-      execFile('cmd.exe', ['/c', 'start', '""', target], { windowsHide: true }, (err) => resolve(err ? { ok: false, error: err.message } : { ok: true }));
     });
   }
   const err = await shell.openPath(target);
@@ -1225,7 +1319,8 @@ try {
 /** Recherche par nom ou adresse : résolution Outlook (annuaire) + dossier Contacts. */
 async function searchOutlookContacts(q) {
   q = String(q || '').trim(); if (!q) return { ok: true, items: [] };
-  const like = q.replace(/'/g, "''").replace(/"/g, '');
+  // apostrophe doublée pour DASL puis encore pour la chaîne PowerShell entre apostrophes (O'Brien → O''''Brien)
+  const like = q.replace(/[\r\n"%]/g, '').replace(/'/g, "''''");
   const script = `${PS_HEAD}
 ${PS_ENTRY_INFO}
 try {
@@ -1380,7 +1475,7 @@ async function exportGantt({ html, width, height, kind, title }) {
     await win.loadFile(file);
     await new Promise((r) => setTimeout(r, 400));
     const name = 'Planning_' + localISODate(new Date());
-    if (process.env.MT_SHOT && kind !== 'print') {
+    if (TEST_ENV('MT_SHOT') && kind !== 'print') {
       const f = path.join(process.env.MT_SHOT, 'export-gantt.' + kind);
       if (kind === 'png') fs.writeFileSync(f, (await win.webContents.capturePage({ x: 0, y: 0, width: w, height: h })).toPNG());
       else fs.writeFileSync(f, await win.webContents.printToPDF({ printBackground: true, pageSize: { width: w / 96, height: h / 96 }, margins: { marginType: 'none' } }));
@@ -1486,7 +1581,7 @@ async function htmlToPDF(html) {
 ipcMain.handle('pdf:save', async (_e, job) => {
   job = job || {};
   const pdf = await htmlToPDF(String(job.html || ''));
-  if (process.env.MT_OUT) { const f = path.join(process.env.MT_OUT, (job.name || 'document') + '.pdf'); fs.writeFileSync(f, pdf); return { ok: true, file: f, size: pdf.length }; }
+  if (TEST_ENV('MT_OUT')) { const f = path.join(TEST_ENV('MT_OUT'), (job.name || 'document') + '.pdf'); fs.writeFileSync(f, pdf); return { ok: true, file: f, size: pdf.length }; }
   const r = await dialog.showSaveDialog(mainWin, { title: job.title || 'Enregistrer le document', defaultPath: (job.name || 'document').replace(/[\\/:*?"<>|]+/g, '_') + '.pdf', filters: [{ name: 'PDF', extensions: ['pdf'] }] });
   if (r.canceled || !r.filePath) return { ok: false, canceled: true };
   fs.writeFileSync(r.filePath, pdf); shell.openPath(r.filePath);
@@ -1562,7 +1657,7 @@ ipcMain.handle('info', () => ({ dataDir: BASE_DIR, portable: !!PORTABLE_DIR, ver
 ipcMain.handle('excel:pick', async () => {
   const r = await dialog.showOpenDialog(mainWin, { title: 'Importer un fichier Excel', properties: ['openFile'], filters: [{ name: 'Excel / CSV', extensions: ['xlsx', 'xlsm', 'xls', 'csv', 'ods'] }] });
   if (r.canceled || !r.filePaths[0]) return null;
-  try { return readWorkbook(r.filePaths[0]); } catch (e) { return { error: 'Lecture impossible : ' + e.message }; }
+  try { return await readWorkbook(r.filePaths[0]); } catch (e) { return { error: 'Lecture impossible : ' + e.message }; }
 });
 ipcMain.handle('excel:template', async () => {
   const r = await dialog.showSaveDialog(mainWin, { title: 'Enregistrer le modèle Excel', defaultPath: 'Modele_taches.xlsx', filters: [{ name: 'Excel', extensions: ['xlsx'] }] });
@@ -1625,7 +1720,12 @@ ipcMain.handle('shared:enable', async (_e, opts) => {
   if (!pr.ok) return pr;
   writeNow();
   const me = identity();
-  if (!pr.initialized) await SharedSpace.create(folder, db.settings, me.name);
+  if (!pr.initialized) {
+    try { await SharedSpace.create(folder, db.settings, me.name); } catch (e) {
+      if (e.code !== 'EEXIST') return { ok: false, error: e.message };
+      pr.initialized = true; // créé au même moment par un collègue : on le rejoint
+    }
+  }
   // tâches : privées sauf si l'utilisateur choisit de les partager ; les mails restent toujours privés
   for (const t of db.tasks) {
     if (t.mailId || t.source === 'mail' || !opts.shareTasks) t.private = true; // une tâche déjà privée le reste
@@ -1706,6 +1806,22 @@ ipcMain.handle('shared:purge', async (_e, file) => {
   if (!SH_ON() || !id.isManager) return { ok: false, error: 'Réservé aux responsables' };
   try { return await space.purge(file, id); } catch (e) { return { ok: false, error: e.message }; }
 });
+ipcMain.handle('shared:discardBlocked', async () => { if (!SH_ON()) return 0; const n = await space.discardBlocked(); rebuildShared(); broadcast(); return n; });
+ipcMain.handle('shared:snapshots', () => (SH_ON() ? space.snapshots() : []));
+ipcMain.handle('shared:restoreSnapshot', async (_e, file) => {
+  const id = identity();
+  if (!SH_ON() || !id.isManager) return { ok: false, error: 'Réservé aux responsables' };
+  try { const n = await space.restoreMissing(file, id); rebuildShared(); broadcast(); return { ok: true, count: n }; } catch (e) { return { ok: false, error: e.message }; }
+});
+/** Entretien quotidien du dossier commun (par un responsable reconnu) et du fichier personnel. */
+async function dailyMaintenance() {
+  const live = new Set(db.tasks.map((t) => t.id));
+  for (const id of Object.keys(db.reminderLog || {})) if (!live.has(id)) delete db.reminderLog[id];
+  if (!SH_ON()) return;
+  const id = identity();
+  if (!id.isManager || !id.managersBound) return; // pas pendant la mise en place
+  try { const r = await space.housekeeping(id); if (r && (r.snapshot || r.proposals || r.trash)) { rebuildShared(); broadcast(); } } catch (e) { console.error('Entretien du dossier commun', e); }
+}
 ipcMain.handle('shared:openfolder', () => { if (SH_ON()) shell.openPath(space.folder); return SH_ON(); });
 ipcMain.handle('outlook:sync', async () => { const r = await syncOutlook(); broadcast(); return r; });
 ipcMain.handle('link:open', (_e, link) => openLink(link));
@@ -1760,7 +1876,7 @@ app.on('will-quit', () => globalShortcut.unregisterAll());
 app.on('window-all-closed', (e) => { /* reste dans la zone de notification */ });
 
 app.whenReady().then(() => {
-  if (process.env.MT_GUIDE) return;
+  if (TEST_ENV('MT_GUIDE')) return;
   loadData();
   openShared();
   dailyBackup();
@@ -1777,11 +1893,12 @@ app.whenReady().then(() => {
   // changement de jour → rafraîchir l'affichage
   let lastDay = localISODate(new Date());
   autoArchive();
-  setInterval(() => { const d = localISODate(new Date()); if (d !== lastDay) { lastDay = d; dailyBackup(); autoArchive(); broadcast(); } }, 60000);
+  setInterval(() => { const d = localISODate(new Date()); if (d !== lastDay) { lastDay = d; dailyBackup(); autoArchive(); dailyMaintenance(); broadcast(); } }, 60000);
+  setTimeout(dailyMaintenance, 60000);
 });
 
 // ---------------------------------------------------------------- Génération du guide PDF (outil de compilation)
-if (process.env.MT_GUIDE) {
+if (TEST_ENV('MT_GUIDE')) {
   app.whenReady().then(async () => {
     try { fs.writeFileSync(process.env.MT_GUIDE, await makeGuidePDF()); console.log('GUIDE OK', process.env.MT_GUIDE); } catch (e) { console.error('GUIDE ERREUR', e); }
     isQuitting = true; app.exit(0);
@@ -1790,11 +1907,11 @@ if (process.env.MT_GUIDE) {
 
 // ---------------------------------------------------------------- Auto-test (développement uniquement)
 // Scénario de test externe (développement) : MT_SCRIPT=chemin/vers/script.js
-if (process.env.MT_SCRIPT) {
+if (TEST_ENV('MT_SCRIPT')) {
   app.whenReady().then(() => setTimeout(async () => {
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     mainWin.show();
-    mainWin.webContents.on('console-message', (_e, lvl, msg) => { if (lvl >= 2 || /TEST/.test(msg)) console.log('[renderer]', msg); });
+    mainWin.webContents.on('console-message', (e, lvl, msg) => { const m = e.message ?? msg; const bad = e.level ? /warn|error/.test(e.level) : lvl >= 2; if (bad || /TEST/.test(m)) console.log('[renderer]', m); });
     const ctx = { app, wait, mainWin, db: () => db, space: () => space, sharedInfo,
       js: (c) => mainWin.webContents.executeJavaScript(c),
       shot: async (name) => fs.writeFileSync(path.join(process.env.MT_OUT || '.', name + '.png'), (await mainWin.webContents.capturePage()).toPNG()) };
@@ -1803,13 +1920,13 @@ if (process.env.MT_SCRIPT) {
     await wait(300); app.exit(0);
   }, 2500));
 }
-if (process.env.MT_SHOT) {
+if (TEST_ENV('MT_SHOT')) {
   app.whenReady().then(() => setTimeout(async () => {
     const out = process.env.MT_SHOT;
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
     const shot = async (w, name) => fs.writeFileSync(path.join(out, name + '.png'), (await w.webContents.capturePage()).toPNG());
     mainWin.show();
-    mainWin.webContents.on('console-message', (_e, lvl, msg) => { if (lvl >= 2 || /TEST/.test(msg)) console.log('[renderer]', msg); });
+    mainWin.webContents.on('console-message', (e, lvl, msg) => { const m = e.message ?? msg; const bad = e.level ? /warn|error/.test(e.level) : lvl >= 2; if (bad || /TEST/.test(m)) console.log('[renderer]', m); });
     const js = (c) => mainWin.webContents.executeJavaScript(c);
     for (const v of ['tasks', 'myday', 'kanban', 'calendar', 'gantt', 'stats', 'config']) {
       mainWin.webContents.send('navigate', v);

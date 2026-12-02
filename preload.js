@@ -30,6 +30,9 @@ contextBridge.exposeInMainWorld('api', {
     restore: (f) => ipcRenderer.invoke('shared:restore', f),
     purge: (f) => ipcRenderer.invoke('shared:purge', f),
     openFolder: () => ipcRenderer.invoke('shared:openfolder'),
+    discardBlocked: () => ipcRenderer.invoke('shared:discardBlocked'),
+    snapshots: () => ipcRenderer.invoke('shared:snapshots'),
+    restoreSnapshot: (f) => ipcRenderer.invoke('shared:restoreSnapshot', f),
     onStatus: (cb) => ipcRenderer.on('shared-status', (_e, s) => cb(s)),
     onNotice: (cb) => ipcRenderer.on('shared-notice', (_e, n) => cb(n))
   },

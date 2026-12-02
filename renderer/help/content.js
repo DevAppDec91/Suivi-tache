@@ -496,6 +496,16 @@
 <tr><td>Modifier l'équipe, la hiérarchie, les groupes et les réglages communs</td><td>— (seulement indiquer « Moi »)</td><td>✔</td></tr>
 <tr><td>Restaurer depuis la corbeille</td><td>—</td><td>✔</td></tr></table>
 <p>Les responsables sont désignés par la case <b>Resp.</b> dans Configuration → Équipe (ou Hiérarchie). Tant qu'aucun responsable n'est désigné, tout le monde a tous les droits. Vos tâches privées et vos liens personnels restent entièrement sous votre contrôle.</p>
+<h2>🔐 Identité et droits de responsable</h2>
+<p>Chacun est reconnu par sa <b>session Windows</b>. Renseignez l'<b>identifiant Windows</b> de chaque personne dans Configuration → Équipe : on ne peut alors plus se déclarer « Moi » à la place d'un collègue, et les droits de responsable ne sont accordés qu'à la session Windows d'un responsable. Tant qu'aucun responsable n'a d'identifiant Windows renseigné, un bandeau le rappelle.</p>
+<p class="warn">Ces droits sont vérifiés par l'application. Une personne qui a accès en écriture au dossier commun peut toujours modifier ses fichiers en dehors de Mes Tâches (explorateur, autre programme). Pour une vraie protection, demandez à votre service informatique de limiter les <b>droits NTFS</b> du dossier commun aux membres de l'équipe, et conservez les <b>sauvegardes</b> (voir ci-dessous).</p>
+<h2>💾 Sauvegardes, écritures bloquées et nettoyage</h2>
+<ul><li><b>Sauvegarde hebdomadaire</b> : l'application d'un responsable enregistre chaque semaine une copie de l'espace d'équipe dans le sous-dossier <code>sauvegardes</code> du dossier commun (8 dernières semaines). Onglet <b>🤝 Partage → 💾 Sauvegardes de l'équipe</b> : <i>Réintégrer les éléments disparus</i> remet en place les éléments présents dans la sauvegarde et absents du dossier (sans écraser les éléments existants).</li>
+<li><b>Écriture bloquée</b> : si un fichier du dossier commun ne peut pas être écrit (verrouillé, droits insuffisants), la modification n'est jamais perdue : elle reste en attente et un nouvel essai a lieu automatiquement. Après plusieurs échecs, un message l'indique et l'onglet Partage propose <i>Abandonner ces modifications</i> pour revenir à l'état du dossier.</li>
+<li><b>Pas de résurrection</b> : un élément supprimé (ou rendu privé) par un collègue n'est pas recréé par une modification faite en même temps sur un autre poste.</li>
+<li><b>Nettoyage automatique</b> (responsables) : les propositions traitées de plus de 90 jours et les éléments de la corbeille de plus de 180 jours sont retirés.</li></ul>
+<h2>⚠ Programmes partagés</h2>
+<p>Ouvrir un lien commun, un document utile ou une pièce jointe qui <b>lance un programme ou un script</b> (.exe, .bat, .cmd, .ps1, .vbs…) ajouté par un collègue demande d'abord une confirmation, avec le programme et ses arguments. Cochez « Ne plus demander pour ce programme » si vous lui faites confiance. Les liens personnels s'ouvrent directement.</p>
 <h2>✅ Approbation des modifications</h2>
 <p>Quand un membre ajoute ou modifie une tâche d'équipe, la tâche n'est pas modifiée tout de suite : une <b>proposition</b> est envoyée aux responsables (message « 📨 Envoyé aux responsables pour approbation »). La tâche affiche <b>⏳ modif. proposée</b> (ou <b>⏳ à approuver</b> pour une nouvelle tâche) et le bouton de la fiche devient <b>📨 Proposer la modification</b>. Plusieurs modifications successives du même membre sur la même tâche sont regroupées dans une seule proposition ; tant qu'une nouvelle tâche n'est pas approuvée, son auteur peut encore la corriger librement.</p>
 <p>Les responsables traitent les propositions dans le menu <b>✅ Approbations</b> (le nombre en attente y est affiché) ou directement dans la fiche de la tâche : chaque proposition montre les champs changés (<i>avant → après</i>) ; <b>Approuver</b> applique les changements, <b>Refuser…</b> permet d'indiquer un motif (une nouvelle tâche refusée est supprimée). Un avertissement apparaît si la tâche a été modifiée depuis la proposition. L'auteur est prévenu de la décision à l'ouverture suivante ; il retrouve ses propositions dans <b>Mes propositions</b>, où il peut aussi les retirer.</p>
@@ -684,7 +694,7 @@
       })
       .replace(/\{\{img\}\}/g, imgBase || 'img');
   }
-  const HELP = { pages: P, byId, order, VIEW_PAGE, render, version: '3.1.0' };
+  const HELP = { pages: P, byId, order, VIEW_PAGE, render, version: '3.2.0' };
   if (typeof module !== 'undefined' && module.exports) module.exports = HELP;
   else window.HELP = HELP;
 })();

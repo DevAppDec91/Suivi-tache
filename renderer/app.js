@@ -75,8 +75,19 @@ function receiveData(d) {
     d.tasks.forEach((t) => { if (!ids.has(t.id)) D.tasks.push(t); });
   } else { D = d; lastSnap = snapNow(); }
   notifyDecisions();
-  if (!drag) renderAll();
+  if (drag) return;
+  if (typingInView()) { deferredRender = true; return; } // ne pas effacer une saisie en cours
+  renderAll();
 }
+/** Une zone de saisie d'une vue (recherche, ajout rapide, édition en ligne…) a-t-elle le focus ? */
+let deferredRender = false;
+function typingInView() {
+  const el = document.activeElement;
+  return !!(el && el.closest && el.closest('.view') && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable) && !/^(checkbox|radio|button|range|color)$/.test(el.type || ''));
+}
+document.addEventListener('focusout', () => setTimeout(() => {
+  if (deferredRender && !typingInView() && !drag) { deferredRender = false; renderAll(); }
+}, 0));
 function commit() { syncParents(); save(); renderAll(); }
 
 // ============================================================ Version partagée (équipe)
@@ -84,6 +95,8 @@ const SH = () => (D && D.shared) || {};
 const SHM = () => !!SH().enabled;
 const isMineT = (t) => U.isMine(t, D.settings, SH());
 const isMgr = () => !SHM() || !!SH().isManager;
+/** Version partagée : on ne peut se déclarer que soi-même (identifiant Windows vide ou identique à la session). */
+const canBeMe = (m) => !SHM() || !m || !m.winUser || String(m.winUser).trim().toLowerCase() === String(SH().user || '').toLowerCase();
 const ownRecent = (o) => SHM() && o && o._cu === SH().user && Date.now() - Date.parse(o._cat || 0) < 10 * 60000;
 /** Droit de suppression (version partagée : responsables, ou auteur pendant 10 min, ou sa propre absence). */
 function canDelete(o, kind) {
@@ -141,7 +154,8 @@ function renderShStatus() {
   const b = $('#sh-status'); const s = SH();
   b.hidden = !s.enabled; if (!s.enabled) return;
   b.className = 'sh-status' + (s.online ? '' : ' off');
-  b.innerHTML = `<span class="dot"></span>${s.online ? 'Équipe connectée' : 'Dossier commun injoignable'}${s.pending ? ` · ${s.pending} en attente` : ''}<small>${U.esc(s.name || s.user || '')}${s.isManager && s.managers ? ' · responsable' : ''}${s.lastSync ? ' · ' + new Date(s.lastSync).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : ''}</small>`;
+  if (s.blocked) b.className += ' off';
+  b.innerHTML = `<span class="dot"></span>${s.online ? (s.blocked ? `⚠ ${s.blocked} écriture(s) bloquée(s)` : 'Équipe connectée') : 'Dossier commun injoignable'}${s.pending && !s.blocked ? ` · ${s.pending} en attente` : ''}<small>${U.esc(s.name || s.user || '')}${s.isManager && s.managers ? ' · responsable' : ''}${s.lastSync ? ' · ' + new Date(s.lastSync).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : ''}</small>`;
   b.title = s.online ? `Dossier commun : ${s.folder}\nCliquer pour synchroniser maintenant` : `Hors ligne : vos modifications sont gardées et seront envoyées au retour du réseau.\n${s.error || ''}`;
 }
 $('#sh-status').onclick = async () => { const s = await api.shared.sync(); D.shared = s; renderShStatus(); toast(s.online ? '⟳ Synchronisé avec le dossier commun' : 'Dossier commun injoignable : ' + (s.error || ''), s.online ? 'ok' : 'err'); };
@@ -177,6 +191,19 @@ async function showHistory(filter, title) {
 const FIELD_FR = { title: 'intitulé', description: 'description', deadline: 'échéance', start: 'début', progress: 'avancement', done: 'statut', assignees: 'attribution', theme: 'thème', priority: 'priorité', steps: 'étapes', notes: 'notes', attachments: 'pièces jointes', tags: 'étiquettes', parentId: 'tâche parente', archived: 'archivage', recur: 'récurrence', name: 'nom', target: 'cible', file: 'fichier', url: 'lien', from: 'du', to: 'au', type: 'type', member: 'personne', team: 'équipe', hierarchy: 'hiérarchie', groups: 'groupes', themes: 'thèmes' };
 const FIELD_SKIP = ['archivedAt', 'doneAt', 'progressBefore', 'autoDone', 'stage', 'seriesId', 'recurIndex', 'label', 'createdAt'];
 const fieldLabel = (k) => FIELD_FR[k] || k;
+async function showSnapshots() {
+  const list = await api.shared.snapshots();
+  openModal({
+    title: '💾 Sauvegardes de l\'équipe', wide: true,
+    body: `<p class="hint">Une sauvegarde complète du dossier commun est faite chaque semaine par un responsable (8 dernières conservées, dans le sous-dossier « sauvegardes »). « Réintégrer » remet les éléments qui ont disparu depuis, sans modifier ceux qui existent encore.</p>` + (list.length ? `<div class="hist">${list.map((x) => `<div data-f="${U.esc(x.file)}" style="grid-template-columns:160px minmax(0,1fr) 200px"><b>${U.esc(U.fmtDate(x.date, { day: 'numeric', month: 'long', year: 'numeric' }))}</b><small>${U.esc(x.file)} · ${Math.round(x.size / 1024)} Ko</small><span><button class="btn small" data-sn>↩ Réintégrer les éléments disparus</button></span></div>`).join('')}</div>` : '<div class="empty">Aucune sauvegarde pour l\'instant (la première est faite dans la minute qui suit l\'ouverture par un responsable).</div>'),
+    footer: '<div class="spacer"></div><button class="btn" data-close>Fermer</button>',
+    onMount: (m) => m.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-sn]'); if (!b) return;
+      const r = await api.shared.restoreSnapshot(b.closest('[data-f]').dataset.f);
+      toast(r.ok ? `↩ ${r.count} élément(s) réintégré(s)` : r.error, r.ok ? 'ok' : 'err');
+    })
+  });
+}
 async function showTrash() {
   const list = await api.shared.trash();
   const K = { tasks: '✔ Tâche', links: '🔗 Lien', docs: '📑 Document', contacts: '📇 Contact', absences: '🌴 Absence' };
@@ -229,7 +256,7 @@ document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && SEL.size) { SEL.clear(); renderView(); }
     if (e.key === 'Delete' && SEL.size) deleteTasks(selTasks()).then((ok) => { if (ok) SEL.clear(); renderView(); });
   }
-  if (e.key === 'f' && e.ctrlKey) { e.preventDefault(); const s = $(`#view-${currentView} input[type="search"]`); if (s) s.focus(); }
+  if (e.key === 'f' && e.ctrlKey) { e.preventDefault(); const s = $(`#view-${VSEC()} input[type="search"]`); if (s) s.focus(); }
 });
 function confirmBox(text, okLabel, danger) {
   return new Promise((res) => {
@@ -3021,23 +3048,25 @@ function SLOTS() {
   return Array.from({ length: n }, (_, i) => ({ i, s: toHM(a + ((b - a) * i) / n), e: toHM(a + ((b - a) * (i + 1)) / n) }));
 }
 const slotLbl = (i) => { const s = SLOTS()[i]; return s ? `${s.s.replace(':', 'h')}–${s.e.replace(':', 'h')}` : ''; };
-/** Normalise une absence (anciennes versions : demi-journée, note). */
-function absNorm(a) {
+/** Normalise une absence (anciennes versions : demi-journée, note). Renvoie une copie : l'absence enregistrée n'est pas modifiée. */
+function absNorm(a0) {
+  const a = { ...a0 };
   const n = SLOTS().length;
   if (a.fromSlot === undefined || a.toSlot === undefined) {
     const mid = Math.floor(n / 2);
     a.fromSlot = a.half === 'pm' ? mid : 0; a.toSlot = a.half === 'am' ? mid - 1 : n - 1;
     delete a.half;
   }
-  a.fromSlot = Math.max(0, Math.min(n - 1, +a.fromSlot)); a.toSlot = Math.max(0, Math.min(n - 1, +a.toSlot));
+  a.fromSlot = Math.max(0, Math.min(n - 1, +a.fromSlot || 0)); a.toSlot = Math.max(0, Math.min(n - 1, +a.toSlot || 0));
+  if (a.from === a.to && a.toSlot < a.fromSlot) a.toSlot = a.fromSlot;
   if (a.note && !a.comment) { a.comment = a.note; } delete a.note;
   return a;
 }
 const fullDays = (a) => a.fromSlot === 0 && a.toSlot === SLOTS().length - 1;
 /** Absences (hors contraintes) d'une personne qui chevauchent [from, to] (dates AAAA-MM-JJ). */
 const absencesOf = (memberId, from, to) => ABS().filter((a) => a.member === memberId && a.from <= to.slice(0, 10) && a.to >= from.slice(0, 10) && isAway(a));
-function absPeriod(a) {
-  absNorm(a);
+function absPeriod(a0) {
+  const a = absNorm(a0);
   const d = (x, o) => U.fmtDate(x, o || { weekday: 'short', day: 'numeric', month: 'short' });
   const S = SLOTS();
   if (a.from === a.to) return `le ${d(a.from)}${fullDays(a) ? '' : ` de ${S[a.fromSlot].s.replace(':', 'h')} à ${S[a.toSlot].e.replace(':', 'h')}`}`;
@@ -3089,8 +3118,7 @@ function renderAbsences() {
       const shade = nw && (nw.type === 'weekend' || nw.type === 'ferie');
       for (let k = 0; k < ns; k++) h += `<div class="ab-c ${shade ? 'nw' : ''} ${k === 0 ? (d.getDay() === 1 ? 'wk' : 'dy') : ''} ${isoDays[i] === today ? 'today' : ''}" data-m="${m.id}" data-d="${isoDays[i]}" data-s="${k}" style="grid-row:${row};grid-column:${col(i, k)}" title="${d.toLocaleDateString('fr-FR', { weekday: 'short', day: 'numeric', month: 'short' })} · ${slotLbl(k)}${nw && nw.type === 'ferie' ? ' · ' + U.esc(nw.label) : ''}"></div>`;
     });
-    for (const a of ABS().filter((x) => x.member === m.id && x.to >= isoDays[0] && x.from <= isoDays[n - 1] && (!AB.cat || absType(x.type).cat === AB.cat))) {
-      absNorm(a);
+    for (const a of ABS().filter((x) => x.member === m.id && x.to >= isoDays[0] && x.from <= isoDays[n - 1] && (!AB.cat || absType(x.type).cat === AB.cat)).map(absNorm)) {
       const c1 = a.from < isoDays[0] ? col(0, 0) : col(isoDays.indexOf(a.from), a.fromSlot);
       const c2 = a.to > isoDays[n - 1] ? col(n - 1, ns - 1) : col(isoDays.indexOf(a.to), a.toSlot);
       const ty = absType(a.type);
@@ -3221,8 +3249,8 @@ function editAbsence(a0, preset) {
 }
 
 // ---- feuille d'absence (modèle provisoire, en attente du modèle de l'établissement)
-function absenceSheetHTML(a) {
-  absNorm(a);
+function absenceSheetHTML(a0) {
+  const a = absNorm(a0);
   const m = U.memberOf(D.settings, a.member) || { name: '?' };
   const ty = absType(a.type);
   const S = SLOTS();
@@ -3309,10 +3337,11 @@ function renderConfig() {
     ${SHM() ? `
       <div class="frow"><label>Dossier commun</label><code style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${U.esc(SH().folder)}</code><button class="btn small" id="cf-shopen">Ouvrir</button></div>
       <div class="frow"><label>État</label><span class="status-line ${SH().online ? 'ok' : 'err'}" style="margin:0">${SH().online ? '● Connecté' : '● Injoignable : vos modifications sont gardées et seront envoyées au retour du réseau'}${SH().pending ? ` · ${SH().pending} modification(s) en attente` : ''}${SH().lastSync ? ` · dernière lecture à ${new Date(SH().lastSync).toLocaleTimeString('fr-FR')}` : ''}${SH().counts ? ` · ${SH().counts.tasks} tâche(s), ${SH().counts.docs} document(s), ${SH().counts.links} lien(s), ${SH().counts.absences} absence(s)` : ''}</span></div>
-      <div class="frow"><label>Vous êtes</label><select id="cf-shme"><option value="" ${s.me ? '' : 'selected'}>— choisir —</option>${U.people(s).filter((m) => m.name).map((m) => `<option value="${m.id}" ${s.me === m.id ? 'selected' : ''}>${U.esc(m.name)}${m.manager ? ' (responsable)' : ''}</option>`).join('')}</select><span class="status-line" style="margin:0">Session Windows : <b>${U.esc(SH().user)}</b>${SH().computer ? ' sur ' + U.esc(SH().computer) : ''} · ${isMgr() ? (SH().managers ? 'responsable' : 'aucun responsable désigné : tous les droits') : 'membre'}</span></div>
+      <div class="frow"><label>Vous êtes</label><select id="cf-shme"><option value="" ${s.me ? '' : 'selected'}>— choisir —</option>${U.people(s).filter((m) => m.name).map((m) => `<option value="${m.id}" ${s.me === m.id ? 'selected' : ''} ${canBeMe(m) ? '' : 'disabled'}>${U.esc(m.name)}${m.manager ? ' (responsable)' : ''}${canBeMe(m) ? '' : ' — autre session Windows'}</option>`).join('')}</select><span class="status-line" style="margin:0">Session Windows : <b>${U.esc(SH().user)}</b>${SH().computer ? ' sur ' + U.esc(SH().computer) : ''} · ${isMgr() ? (SH().managers ? 'responsable' : 'aucun responsable désigné : tous les droits') : 'membre'}</span></div>
+      ${SH().blocked ? `<div class="ro-banner">⚠ ${SH().blocked} modification(s) n'arrivent pas à être écrites dans le dossier commun (${U.esc(SH().blockedError || '')}). Elles sont conservées et retentées automatiquement. <button class="btn small" id="cf-shdiscard">Abandonner ces modifications</button></div>` : ''}
       ${!s.me ? '<div class="ro-banner">👤 Indiquez qui vous êtes pour afficher « Mes tâches » et recevoir les rappels de vos tâches.</div>' : ''}
       <div class="frow">${cb('shared.privateDefault', 'Nouvelles tâches privées par défaut (sinon : partagées avec l\'équipe)')}</div>
-      <div class="btns"><button class="btn small" id="cf-shsync">⟳ Synchroniser maintenant</button><button class="btn small" id="cf-shhist">🕘 Historique des modifications</button>${isMgr() ? '<button class="btn small" id="cf-shtrash">🗑 Corbeille de l\'équipe</button>' : ''}<span class="spacer"></span><button class="btn small danger" id="cf-shoff">Quitter la version partagée…</button></div>
+      <div class="btns"><button class="btn small" id="cf-shsync">⟳ Synchroniser maintenant</button><button class="btn small" id="cf-shhist">🕘 Historique des modifications</button>${isMgr() ? '<button class="btn small" id="cf-shtrash">🗑 Corbeille de l\'équipe</button><button class="btn small" id="cf-shsnap">💾 Sauvegardes de l\'équipe</button>' : ''}<span class="spacer"></span><button class="btn small danger" id="cf-shoff">Quitter la version partagée…</button></div>
       <table class="sh-table"><tr><th>👤 Personnel (sur votre poste)</th><th>👥 Commun (dossier de l'équipe)</th></tr>
       <tr><td>Tâches privées 🔒, mails à traiter, rendez-vous Outlook, mes liens, « Ma journée », rappels, couleurs et apparence, organisation des pages, favoris, filtres, modèles, réglages Outlook et calendrier</td><td>Tâches d'équipe (ajout, modification, attribution), planning, absences, documents utiles, liens communs, carnet d'adresses, équipe, hiérarchie, groupes, thèmes</td></tr></table>`
     : `
@@ -3426,7 +3455,8 @@ function renderConfig() {
   <div class="card cfg-wide ${isMgr() ? '' : 'ro'}" id="cf-team">
     <h2>👥 Équipe</h2><p class="hint">Les personnes à qui attribuer des tâches et des sous-tâches. Cochez « Moi » pour activer « Mes tâches ».${SHM() ? ' <b>Resp.</b> = responsable : peut supprimer, archiver et gérer l\'équipe. L\'<b>identifiant Windows</b> permet à chacun d\'être reconnu automatiquement à l\'ouverture.' : ''}</p>
     ${SHM() && !isMgr() ? `<div class="ro-banner">🔒 Seuls les responsables modifient l'équipe. Vous pouvez seulement indiquer qui vous êtes (« Moi »).</div>` : ''}
-    ${SHM() && !SH().managers ? `<div class="ro-banner">⚠ Aucun responsable n'est désigné : tout le monde a pour l'instant tous les droits. Cochez « Resp. » pour au moins une personne.</div>` : ''}
+    ${SHM() && !SH().managersBound ? `<div class="ro-banner">⚠ ${SH().managers ? 'Aucun responsable n\'a d\'identifiant Windows renseigné' : 'Aucun responsable n\'est désigné'} : tout le monde a pour l'instant tous les droits. Cochez « Resp. » et renseignez l'identifiant Windows d'au moins une personne : les droits de responsable ne sont accordés qu'à cette session Windows.</div>` : ''}
+    ${SHM() && (s.team || []).some((m) => m.manager && !m.winUser) && SH().managersBound ? '<div class="ro-banner">⚠ Un responsable sans identifiant Windows n\'a pas les droits de responsable : renseignez son identifiant.</div>' : ''}
     <div class="team-ed">
       ${(s.team || []).length ? `<div class="tm-row head"><span></span><span>Nom</span><span>Initiales</span><span>Couleur</span><span>Fonction / rôle</span><span>E-mail</span><span>${SHM() ? 'Identifiant Windows' : ''}</span><span>Moi</span><span>${SHM() ? 'Resp.' : ''}</span><span>Actif</span><span>Tâches</span><span></span></div>` : ''}
       ${(s.team || []).map((mb, i) => `<div class="tm-row ${mb.active === false ? 'off' : ''}" data-ti="${i}">
@@ -3437,7 +3467,7 @@ function renderConfig() {
         <input type="text" data-tf="role" value="${U.esc(mb.role || '')}" placeholder="ex. Chef de projet">
         <input type="text" data-tf="email" value="${U.esc(mb.email || '')}" placeholder="prenom.nom@…">
         ${SHM() ? `<input type="text" data-tf="winUser" value="${U.esc(mb.winUser || '')}" placeholder="${s.me === mb.id ? U.esc(SH().user || '') : 'ex. jdupont'}" title="Nom d'utilisateur de la session Windows de cette personne">` : '<span></span>'}
-        <input type="radio" name="tm-me" data-tf="me" ${s.me === mb.id ? 'checked' : ''} title="C'est moi">
+        <input type="radio" name="tm-me" data-tf="me" ${s.me === mb.id ? 'checked' : ''} ${canBeMe(mb) ? '' : 'disabled'} title="${canBeMe(mb) ? 'C\'est moi' : 'Identifiant Windows d\'une autre personne'}">
         ${SHM() ? `<input type="checkbox" data-tf="manager" ${mb.manager ? 'checked' : ''} title="Responsable : peut supprimer, archiver et gérer l'équipe">` : '<span></span>'}
         <input type="checkbox" data-tf="active" ${mb.active !== false ? 'checked' : ''} title="Décochez pour un membre qui a quitté l'équipe (l'historique est conservé)">
         <small>${D.tasks.filter((t) => !t.archived && !t.done && (t.assignees || []).includes(mb.id)).length}</small>
@@ -3463,7 +3493,7 @@ function renderConfig() {
         <input type="checkbox" data-hf="inNote" ${h.inNote !== false ? 'checked' : ''} title="Attribuer les sous-tâches « Note associée » à ce niveau">
         <small>${h.name ? D.tasks.filter((t) => !t.archived && !t.done && (t.assignees || []).includes(h.id)).length : '—'}</small>
         ${SHM() ? `<input type="text" data-hf="winUser" value="${U.esc(h.winUser || '')}" placeholder="ex. jdupont">` : '<span></span>'}
-        <input type="radio" name="tm-me" data-hf="me" ${s.me === h.id ? 'checked' : ''} ${h.name ? '' : 'disabled'} title="C'est moi">
+        <input type="radio" name="tm-me" data-hf="me" ${s.me === h.id ? 'checked' : ''} ${h.name && canBeMe(h) ? '' : 'disabled'} title="C'est moi">
         ${SHM() ? `<input type="checkbox" data-hf="manager" ${h.manager ? 'checked' : ''} title="Responsable">` : '<span></span>'}
       </div>`).join('')}
     </div>
@@ -3593,7 +3623,14 @@ $('#cfg').addEventListener('click', async (e) => {
     case 'cf-shsync': { const s = await api.shared.sync(); D.shared = s; renderConfig(); renderShStatus(); return toast(s.online ? '⟳ Synchronisé' : 'Dossier injoignable : ' + (s.error || ''), s.online ? 'ok' : 'err'); }
     case 'cf-shhist': return showHistory({});
     case 'cf-shtrash': return showTrash();
+    case 'cf-shdiscard': {
+      if (!(await confirmBox('Abandonner les modifications bloquées ? Les éléments concernés reprendront la version du dossier commun.', 'Abandonner', true))) return;
+      const n = await api.shared.discardBlocked(); return toast(`${n} modification(s) abandonnée(s)`, 'ok');
+    }
+    case 'cf-shsnap': return showSnapshots();
     case 'cf-shoff': {
+      const st = await api.shared.sync(); D.shared = st;
+      if (st.pending && !(await confirmBox(`⚠ ${st.pending} modification(s) n'ont pas encore pu être envoyées au dossier commun${st.online ? '' : ' (dossier injoignable)'}. Si vous quittez maintenant, vos collègues ne les recevront jamais. Quitter quand même ?`, 'Quitter quand même', true))) return;
       const c = await choiceBox('Quitter la version partagée', 'Vous ne verrez plus les éléments de l\'équipe et vos modifications ne seront plus partagées. Le dossier commun n\'est pas modifié : vos collègues continuent à l\'utiliser.', [['keep', 'Garder une copie personnelle des éléments de l\'équipe'], ['drop', 'Ne garder que mes éléments personnels']]);
       if (!c) return;
       if (saveT) await save(true);

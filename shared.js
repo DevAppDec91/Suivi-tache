@@ -40,7 +40,10 @@ const PERSONAL_TASK_FIELDS = PERSONAL_FIELDS.tasks;
 /** Délai pendant lequel l'auteur d'un élément peut le supprimer lui-même (erreur, Ctrl+Z). */
 const OWN_DELETE_MS = 10 * 60000;
 const IO_TIMEOUT = 20000;
-const SUBDIRS = [...Object.values(KINDS), 'corbeille', 'journal', 'fichiers'];
+const SUBDIRS = [...Object.values(KINDS), 'corbeille', 'journal', 'fichiers', 'sauvegardes'];
+const DAY = 86400000;
+/** Durées de conservation (nettoyage fait par un responsable). */
+const KEEP = { proposals: 90 * DAY, trash: 180 * DAY, snapshots: 8, snapshotEvery: 7 * DAY, goneRemote: 2 * DAY };
 
 const J = JSON.stringify;
 const same = (a, b) => J(a) === J(b);
@@ -102,6 +105,7 @@ class SharedSpace {
     for (const k in KINDS) { this.items[k] = new Map(); this.files[k] = new Map(); }
     this.revs = new Map();
     this.gone = new Set();
+    this.goneRemote = new Map(); // éléments supprimés (ou rendus privés) par quelqu'un d'autre : ne jamais les recréer depuis une vue périmée
     this.outbox = [];
     this.status = { online: false, lastSync: null, error: null, pending: 0 };
   }
@@ -132,7 +136,13 @@ class SharedSpace {
     for (const d of SUBDIRS) await withTimeout(fsp.mkdir(path.join(folder, d), { recursive: true }), 'création');
     const s = {};
     for (const k in SHARED_SETTINGS) if (settings[k] !== undefined) s[k] = clone(settings[k]);
-    await writeAtomic(path.join(folder, SETTINGS_FILE), { format: 'mestaches-equipe', version: 1, createdAt: new Date().toISOString(), createdBy: who || '', settings: s });
+    // création exclusive : si quelqu'un vient de créer l'espace au même moment, on le rejoint au lieu de l'écraser
+    try {
+      await withTimeout(fsp.writeFile(path.join(folder, SETTINGS_FILE), J({ format: 'mestaches-equipe', version: 1, createdAt: new Date().toISOString(), createdBy: who || '', settings: s }, null, 1), { encoding: 'utf8', flag: 'wx' }), 'création');
+    } catch (e) {
+      if (e.code === 'EEXIST') throw Object.assign(new Error('L\'espace d\'équipe existe déjà dans ce dossier'), { code: 'EEXIST' });
+      throw e;
+    }
     try {
       await fsp.writeFile(path.join(folder, 'LISEZMOI.txt'), 'Dossier commun de l\'application « Mes Tâches » (version partagée).\r\nNe modifiez pas ces fichiers à la main : ils sont gérés par l\'application.\r\nLes éléments supprimés sont dans « corbeille », l\'historique dans « journal ».\r\n', 'utf8');
     } catch (_) { /* ignore */ }
@@ -165,6 +175,7 @@ class SharedSpace {
         this.files[k] = new Map(Object.entries((c.files || {})[k] || {}));
       }
       this.gone = new Set(c.gone || []);
+      this.goneRemote = new Map(Object.entries(c.goneRemote || {}));
       this.outbox = c.outbox || [];
       this.status.lastSync = c.lastSync || null;
       this.status.pending = this.outbox.length;
@@ -174,7 +185,7 @@ class SharedSpace {
   writeCache() {
     if (!this.folder) return;
     try {
-      const o = { folder: this.folder, settings: this.settings, settingsMtime: this.settingsMtime, items: {}, files: {}, gone: [...this.gone].slice(-2000), outbox: this.outbox, lastSync: this.status.lastSync };
+      const o = { folder: this.folder, settings: this.settings, settingsMtime: this.settingsMtime, items: {}, files: {}, gone: [...this.gone].slice(-2000), goneRemote: Object.fromEntries([...this.goneRemote].filter(([, t]) => Date.now() - t < KEEP.goneRemote)), outbox: this.outbox, lastSync: this.status.lastSync };
       for (const k in KINDS) { o.items[k] = Object.fromEntries(this.items[k]); o.files[k] = Object.fromEntries(this.files[k]); }
       const tmp = this.cacheFile + '.tmp';
       fs.writeFileSync(tmp, J(o), 'utf8'); fs.renameSync(tmp, this.cacheFile);
@@ -188,6 +199,7 @@ class SharedSpace {
     this.status.error = ok ? null : (err && err.message) || String(err || '');
     if (ok) this.status.lastSync = new Date().toISOString();
     this.status.pending = this.outbox.length;
+    this.status.blocked = this.outbox.filter((o) => o.tries).length;
     if (J(this.status) !== before) this.onStatus(this.status);
   }
   serial(fn) { const p = this.chain.then(fn, fn); this.chain = p.catch(() => {}); return p; }
@@ -261,12 +273,12 @@ class SharedSpace {
         if (!it || it.id !== id) return; // copie de conflit d'un outil de synchronisation, etc.
         this.files[kind].set(id, { mtime: st.mtimeMs, size: st.size });
         const old = this.items[kind].get(id);
-        if (!old || !same(old, it)) { this.remember(kind, it); this.items[kind].set(id, it); this.gone.delete(kind + ':' + id); changed = true; }
+        if (!old || !same(old, it)) { this.remember(kind, it); this.items[kind].set(id, it); this.gone.delete(kind + ':' + id); this.goneRemote.delete(kind + ':' + id); changed = true; }
       }));
     }
     for (const id of [...this.items[kind].keys()]) {
       if (present.has(id) || pending.has(id)) continue;
-      this.items[kind].delete(id); this.files[kind].delete(id); this.gone.add(kind + ':' + id); changed = true;
+      this.items[kind].delete(id); this.files[kind].delete(id); this.gone.add(kind + ':' + id); this.goneRemote.set(kind + ':' + id, Date.now()); changed = true;
     }
     return changed;
   }
@@ -310,7 +322,10 @@ class SharedSpace {
         seen.add(it.id);
         const b = clean(it, kind);
         if (!cur) {
-          if (this.gone.has(kind + ':' + it.id) && !ctx.isManager) { rejected.push({ kind, id: it.id, title: titleOf(it), reason: 'gone' }); continue; }
+          const gk = kind + ':' + it.id;
+          // supprimé par un autre poste : la vue de ce poste est simplement en retard (restauration = corbeille)
+          if (this.goneRemote.has(gk) && Date.now() - this.goneRemote.get(gk) < KEEP.goneRemote) { rejected.push({ kind, id: it.id, title: titleOf(it), reason: 'gone', soft: true }); continue; }
+          if (this.gone.has(gk) && !ctx.isManager) { rejected.push({ kind, id: it.id, title: titleOf(it), reason: 'gone' }); continue; }
           if (kind === 'tasks' && member) {
             // seuls les responsables attribuent (sauf la note associée automatique pour la hiérarchie)
             if ((b.assignees || []).length && !canAssignNote(b)) { b.assignees = []; rejected.push({ kind, id: it.id, title: titleOf(it), reason: 'assign', soft: true }); }
@@ -427,26 +442,52 @@ class SharedSpace {
   }
   queue(op) { op.at = new Date().toISOString(); op.user = (this.ctx || {}).user; op.name = (this.ctx || {}).name; this.outbox.push(op); this.status.pending = this.outbox.length; }
   kick() { return this.serial(() => this.flushNow().then(() => this.setOnline(true), (e) => this.setOnline(false, e))); }
+  /**
+   * Envoie les modifications en attente. Une écriture qui échoue (fichier verrouillé par un antivirus,
+   * une synchronisation OneDrive…) n'est jamais abandonnée : elle reste en attente et sera retentée ;
+   * les autres éléments continuent d'être envoyés (l'ordre est conservé pour un même élément).
+   */
   async flushNow() {
-    while (this.outbox.length) {
-      const op = this.outbox[0];
-      await withTimeout(fsp.stat(this.folder), 'accès'); // dossier injoignable → on garde l'opération
+    if (!this.outbox.length) { this.status.blocked = 0; return; }
+    await withTimeout(fsp.stat(this.folder), 'accès'); // dossier injoignable → on garde tout
+    const stuck = new Set();
+    let i = 0;
+    while (i < this.outbox.length) {
+      const op = this.outbox[i];
+      const key = op.kind + ':' + (op.id || op.op);
+      if (stuck.has(key)) { i++; continue; }
       try { await this.apply(op); } catch (e) {
         if (e.code === 'ETIMEOUT') throw e;
-        op.tries = (op.tries || 0) + 1;
-        if (op.tries < 3) throw e;
-        this.onNotice([{ type: 'erreur', text: `Écriture impossible dans le dossier commun (${KIND_LABEL[op.kind] || op.op} « ${op.title || op.id} ») : ${e.message}` }]);
+        op.tries = (op.tries || 0) + 1; op.error = e.message; op.lastTry = new Date().toISOString();
+        if (op.tries === 3) this.onNotice([{ type: 'erreur', text: `Écriture bloquée dans le dossier commun (${KIND_LABEL[op.kind] || op.op} « ${op.title || op.id} ») : ${e.message}. Nouvel essai automatique.` }]);
+        stuck.add(key); i++;
+        continue;
       }
-      this.outbox.shift();
+      this.outbox.splice(i, 1);
       this.status.pending = this.outbox.length;
       this.saveCache();
     }
+    this.status.blocked = this.outbox.filter((o) => o.tries).length;
+    this.status.blockedError = (this.outbox.find((o) => o.tries) || {}).error || null;
+  }
+  /** Abandonne les écritures bloquées et reprend la version du dossier commun pour ces éléments. */
+  discardBlocked() {
+    return this.serial(async () => {
+      const drop = this.outbox.filter((o) => o.tries);
+      this.outbox = this.outbox.filter((o) => !o.tries);
+      for (const o of drop) if (o.kind && this.files[o.kind]) { this.files[o.kind].delete(o.id); this.items[o.kind].delete(o.id); }
+      if (drop.some((o) => o.op === 'settings')) this.settingsMtime = 0;
+      this.status.pending = this.outbox.length; this.status.blocked = 0; this.status.blockedError = null;
+      this.saveCache();
+      return drop.length;
+    }).then(async (n) => { await this.poll(); return n; });
   }
   async apply(op) {
     const ctx = { user: op.user, name: op.name };
     if (op.op === 'settings') {
       const sp = path.join(this.folder, SETTINGS_FILE);
-      const disk = await readJSON(sp);
+      let disk;
+      try { disk = await readJSON(sp); } catch (e) { if (e.code !== 'ENOENT') throw e; disk = { format: 'mestaches-equipe', version: 1, createdAt: op.at, createdBy: op.name, settings: {} }; }
       disk.settings = { ...(disk.settings || {}), ...op.changed };
       disk.updatedAt = op.at; disk.updatedBy = op.name;
       await writeAtomic(sp, disk);
@@ -558,7 +599,7 @@ class SharedSpace {
       await fsp.unlink(p);
       const st = await fsp.stat(dest);
       this.files[t.kind].set(it.id, { mtime: st.mtimeMs, size: st.size });
-      this.items[t.kind].set(it.id, it); this.remember(t.kind, it); this.gone.delete(t.kind + ':' + it.id);
+      this.items[t.kind].set(it.id, it); this.remember(t.kind, it); this.gone.delete(t.kind + ':' + it.id); this.goneRemote.delete(t.kind + ':' + it.id);
       await this.journal({ kind: t.kind, id: it.id, title: titleOf(it), action: 'restauration' }, ctx);
       this.saveCache(); this.onChange();
       return { ok: true, kind: t.kind, id: it.id };
@@ -574,5 +615,77 @@ class SharedSpace {
     });
   }
 }
+
+Object.assign(SharedSpace.prototype, {
+  /**
+   * Entretien du dossier commun (fait par un responsable, au plus une fois par jour) :
+   * sauvegarde hebdomadaire complète, propositions traitées depuis plus de 90 jours,
+   * corbeille de plus de 180 jours.
+   */
+  async housekeeping(ctx) {
+    if (!this.enabled || !this.status.online) return null;
+    return this.serial(async () => {
+      const out = { snapshot: null, proposals: 0, trash: 0 };
+      const now = Date.now();
+      // 1. propositions traitées anciennes
+      for (const [id, p] of [...this.items.proposals]) {
+        if (p.status === 'pending' || this.outbox.some((o) => o.id === id)) continue;
+        const at = Date.parse(p.decidedAt || p.at || 0);
+        if (at && now - at > KEEP.proposals) {
+          try { await fsp.unlink(path.join(this.dir('proposals'), id + '.json')); } catch (e) { if (e.code !== 'ENOENT') continue; }
+          this.items.proposals.delete(id); this.files.proposals.delete(id); out.proposals++;
+        }
+      }
+      // 2. corbeille ancienne
+      const tdir = path.join(this.folder, 'corbeille');
+      for (const n of (await fsp.readdir(tdir).catch(() => [])).filter((x) => x.endsWith('.json'))) {
+        try { const t = await readJSON(path.join(tdir, n)); if (now - Date.parse(t.deletedAt || 0) > KEEP.trash) { await fsp.unlink(path.join(tdir, n)); out.trash++; } } catch (_) { /* ignore */ }
+      }
+      // 3. sauvegarde complète de l'équipe
+      const sdir = path.join(this.folder, 'sauvegardes');
+      await fsp.mkdir(sdir, { recursive: true });
+      const snaps = (await fsp.readdir(sdir)).filter((n) => /^equipe-\d{4}-\d{2}-\d{2}\.json$/.test(n)).sort();
+      const last = snaps.length ? Date.parse(snaps[snaps.length - 1].slice(7, 17)) : 0;
+      if (!last || now - last >= KEEP.snapshotEvery) {
+        const name = 'equipe-' + new Date().toISOString().slice(0, 10) + '.json';
+        const data = { format: 'mestaches-sauvegarde', version: 1, at: new Date().toISOString(), by: ctx.name, settings: this.settings, items: {} };
+        for (const k in KINDS) data.items[k] = [...this.items[k].values()];
+        await writeAtomic(path.join(sdir, name), data);
+        snaps.push(name);
+        out.snapshot = name;
+        while (snaps.length > KEEP.snapshots) { try { await fsp.unlink(path.join(sdir, snaps.shift())); } catch (_) { /* ignore */ } }
+      }
+      if (out.snapshot || out.proposals || out.trash) await this.journal({ kind: 'settings', id: '', title: 'entretien du dossier commun', action: 'nettoyage', fields: [out.snapshot ? 'sauvegarde ' + out.snapshot : '', out.proposals ? out.proposals + ' proposition(s)' : '', out.trash ? out.trash + ' élément(s) de corbeille' : ''].filter(Boolean) }, ctx);
+      this.saveCache();
+      return out;
+    });
+  },
+  async snapshots() {
+    const sdir = path.join(this.folder, 'sauvegardes');
+    const names = (await fsp.readdir(sdir).catch(() => [])).filter((n) => /^equipe-.*\.json$/.test(n)).sort().reverse();
+    const out = [];
+    for (const n of names) { try { const st = await fsp.stat(path.join(sdir, n)); out.push({ file: n, date: n.slice(7, 17), size: st.size }); } catch (_) { /* ignore */ } }
+    return out;
+  },
+  /** Réintègre les éléments d'une sauvegarde qui ont disparu du dossier commun (sans toucher aux autres). */
+  async restoreMissing(file, ctx) {
+    const snap = await readJSON(path.join(this.folder, 'sauvegardes', path.basename(file)));
+    const now = new Date().toISOString();
+    let n = 0;
+    this.ctx = ctx;
+    for (const k in KINDS) {
+      for (const it of (snap.items || {})[k] || []) {
+        if (!it || !it.id || this.items[k].has(it.id)) continue;
+        const item = { ...it, _u: ctx.user, _by: ctx.name, _at: now };
+        this.items[k].set(it.id, item); this.gone.delete(k + ':' + it.id); this.goneRemote.delete(k + ':' + it.id);
+        this.queue({ op: 'put', kind: k, id: it.id, item, base: null, keys: Object.keys(clean(item, k)), action: 'restauration', title: titleOf(it) });
+        n++;
+      }
+    }
+    if (!Object.keys(this.settings || {}).length && snap.settings) { this.settings = clone(snap.settings); this.queue({ op: 'settings', changed: clone(snap.settings), title: 'réglages (sauvegarde)' }); n++; }
+    this.saveCache(); await this.kick(); this.onChange();
+    return n;
+  }
+});
 
 module.exports = { SharedSpace, KINDS, SHARED_SETTINGS, PERSONAL_FIELDS, PERSONAL_TASK_FIELDS, isShared, clean };
