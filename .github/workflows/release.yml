@@ -4,9 +4,9 @@ on:
   push:
     branches: [main]
     tags: ['v*']
-    paths-ignore: ['spre-terrain/**', '.github/workflows/spre-terrain.yml']
+    paths-ignore: ['spre-terrain/**', '.github/workflows/spre-terrain.yml', 'vecto-plans/**', '.github/workflows/vecto-plans.yml']
   pull_request:
-    paths-ignore: ['spre-terrain/**', '.github/workflows/spre-terrain.yml']
+    paths-ignore: ['spre-terrain/**', '.github/workflows/spre-terrain.yml', 'vecto-plans/**', '.github/workflows/vecto-plans.yml']
   workflow_dispatch:
     inputs:
       release_tag:

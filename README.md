@@ -83,3 +83,6 @@ Mes Tâches fonctionne entièrement en local et n'envoie aucune donnée sur Inte
 
 Le dossier [`spre-terrain/`](spre-terrain/) contient **SPRE Terrain**, application Electron pour tablette tactile Windows (suivi des émissaires F7, requalification des barboteurs F11, zonage RP, stratégie de mesure / MIARO, outils de radioprotection). Elle est compilée et publiée de la même façon que Mes Tâches par le workflow `spre-terrain.yml`. Ses releases ont un tag `spre-vX.Y.Z`. Voir [`spre-terrain/LISEZMOI.md`](spre-terrain/LISEZMOI.md).
 
+## Autre application du dépôt : Vecto Plans
+
+Le dossier [`vecto-plans/`](vecto-plans/) contient **Vecto Plans**, application Electron portable pour Windows : vectorisation de plans de locaux PDF (plans DAO ou scannés), calques prédéfinis avec nommage automatique, fermeture automatique des portes, allègement, dessin et édition des nœuds façon Inkscape, textes, miniatures, tableau récapitulatif et export SVG type Inkscape. Elle est compilée et publiée par le workflow `vecto-plans.yml`. Ses releases ont un tag `plans-vX.Y.Z`. Voir [`vecto-plans/LISEZMOI.md`](vecto-plans/LISEZMOI.md).
