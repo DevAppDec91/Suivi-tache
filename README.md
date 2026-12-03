@@ -78,3 +78,8 @@ Mes Tâches fonctionne entièrement en local et n'envoie aucune donnée sur Inte
 ## Licence
 
 [MIT](LICENSE) © 2026 decmike91
+
+## Autre application du dépôt : SPRE Terrain
+
+Le dossier [`spre-terrain/`](spre-terrain/) contient **SPRE Terrain**, application Electron pour tablette tactile Windows (suivi des émissaires F7, requalification des barboteurs F11, zonage RP, stratégie de mesure / MIARO, outils de radioprotection). Elle est compilée et publiée de la même façon que Mes Tâches par le workflow `spre-terrain.yml`. Ses releases ont un tag `spre-vX.Y.Z`. Voir [`spre-terrain/LISEZMOI.md`](spre-terrain/LISEZMOI.md).
+

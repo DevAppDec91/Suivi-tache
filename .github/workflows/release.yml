@@ -4,7 +4,9 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+    paths-ignore: ['spre-terrain/**', '.github/workflows/spre-terrain.yml']
   pull_request:
+    paths-ignore: ['spre-terrain/**', '.github/workflows/spre-terrain.yml']
   workflow_dispatch:
     inputs:
       release_tag:
