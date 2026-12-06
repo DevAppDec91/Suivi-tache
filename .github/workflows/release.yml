@@ -48,6 +48,7 @@ jobs:
           path: |
             dist-help/chm/MesTaches-Aide.chm
             dist-help/Guide_utilisateur_Mes_Taches.pdf
+          retention-days: 1
 
   # ------------------------------------------------------------------
   # Application Windows (+ signature SignPath si configurée)
@@ -89,6 +90,7 @@ jobs:
         with:
           name: MesTaches-windows-unsigned
           path: package/
+          retention-days: 1
 
       # Signature via SignPath (actif dès que le secret SIGNPATH_API_TOKEN et les variables sont définis)
       - name: Signature SignPath
@@ -123,6 +125,7 @@ jobs:
           path: |
             ${{ env.ZIP_NAME }}
             ${{ env.ZIP_NAME }}.sha256
+          retention-days: 1
 
       - name: Publication de la release
         if: env.RELEASE_TAG != ''
