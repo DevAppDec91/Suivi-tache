@@ -113,3 +113,21 @@ test('matricule : lettres du prénom et du nom + 6 chiffres', () => {
   const team = [{ id: 'a', name: 'Marie Dupont', winUser: 'MD123456' }];
   assert.equal(U.findMember(team, 'md123456').id, 'a', 'ajout rapide : +MD123456');
 });
+
+test('affichage personnel : valeurs par défaut, reprise de l\'ancien réglage, thèmes', () => {
+  const s1 = { general: { appearance: 'clair' } };
+  const d1 = U.display(s1);
+  assert.equal(d1.theme, 'clair', 'ancien « Clair » repris');
+  assert.equal(d1.menuPos, 'gauche');
+  assert.equal(s1.display, d1, 'complété en place');
+  assert.equal(U.display({ general: {} }).theme, 'nuit');
+  const s2 = { display: { theme: 'ocean', nav: 'abîmé' } };
+  assert.deepEqual(U.display(s2).nav, { order: [], hidden: [] }, 'liste des pages réparée');
+  assert.equal(U.themeKey({ theme: 'inconnu' }), 'nuit');
+  assert.equal(U.themeKey({ theme: 'auto' }), 'nuit', 'sans Windows : thème sombre');
+  for (const [k, t] of Object.entries(U.THEMES)) {
+    assert.ok(['dark', 'light', 'auto'].includes(t.base), k);
+    for (const c of Object.values(t.v || {})) assert.match(c, /^#[0-9a-f]{6}$/i, k);
+  }
+  for (const [, ff] of Object.values(U.FONTS)) assert.ok(!/[;{}<>]/.test(ff));
+});

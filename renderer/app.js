@@ -181,6 +181,7 @@ function buildNav() {
   $('#nav-appr').textContent = np || '';
   $('#nav-appr').style.background = isMgr() ? '' : 'var(--accent)';
   renderShStatus();
+  orderNav();
 }
 async function showHistory(filter, title) {
   const list = await api.shared.history(filter || {});
@@ -250,6 +251,7 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && $('#modal-bg').classList.contains('open')) closeModal();
   if (e.key === 'F1') { e.preventDefault(); api.openHelp(HELP_PAGE()); return; }
   if (e.key === 'n' && e.ctrlKey) { e.preventDefault(); editTask(); }
+  if (e.ctrlKey && !e.altKey && (e.key === '+' || e.key === '=' || e.key === '-' || e.key === '0')) { e.preventDefault(); setZoomStep(e.key === '-' ? -1 : e.key === '0' ? 0 : 1); return; }
   const inField = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement && document.activeElement.tagName);
   if (!inField && !$('#modal-bg').classList.contains('open')) {
     if (e.ctrlKey && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
@@ -364,6 +366,7 @@ const VSEC = () => ({ mytasks: 'tasks', mails: 'tasks', mylinks: 'links' }[curre
 function setView(v) {
   if (!VIEWS[v]) v = 'tasks';
   currentView = v;
+  if (D && v !== 'config') { const d = DSP(); if (!d.start && d.lastView !== v) { d.lastView = v; save(false, true); } }
   $$('.nav').forEach((n) => n.classList.toggle('active', n.dataset.view === v));
   const sec = { mytasks: 'tasks', mails: 'tasks', mylinks: 'links' }[v] || v;
   $$('.view').forEach((s) => s.classList.toggle('active', s.id === 'view-' + sec));
@@ -375,10 +378,65 @@ function setView(v) {
 }
 $$('.nav[data-view]').forEach((n) => n.addEventListener('click', () => setView(n.dataset.view)));
 $('#nav-help').onclick = () => api.openHelp(HELP_PAGE());
-const HELP_PAGE = () => ($('#modal-bg').classList.contains('open') ? 'fiche' : ({ approvals: 'droits', tasks: 'taches', mytasks: 'partage', mails: 'outlook', mylinks: 'liens', meetings: 'outlook', absences: 'absences', myday: 'ma-journee', kanban: 'kanban', calendar: 'calendrier', gantt: 'gantt', links: 'liens', docs: 'documents', stats: 'statistiques', archives: 'archives', config: 'configuration' })[currentView] || 'accueil');
+const HELP_PAGE = () => ($('#modal-bg').classList.contains('open') ? 'fiche' : ({ approvals: 'droits', tasks: 'taches', mytasks: 'partage', mails: 'outlook', mylinks: 'liens', meetings: 'outlook', absences: 'absences', myday: 'ma-journee', kanban: 'kanban', calendar: 'calendrier', gantt: 'gantt', links: 'liens', docs: 'documents', stats: 'statistiques', archives: 'archives', config: CFG_TAB === 'affichage' ? 'affichage' : 'configuration' })[currentView] || 'accueil');
 
+// ---------------------------------------------------------------- Mon affichage : disposition, menu, page d'accueil
+const DSP = () => U.display(D.settings);
+const NAV_MINE = ['myday', 'mytasks', 'mails', 'meetings', 'mylinks'];
+const NAV_DEFAULT = $$('#sidebar .nav[data-view]').map((n) => n.dataset.view).filter((v) => v !== 'config');
+const navLabel = (n) => { const c = n.cloneNode(true); $$('.count, .kbdh, .ico', c).forEach((x) => x.remove()); return c.textContent.replace(/\s+/g, ' ').trim(); };
+/** Applique la disposition choisie (panneaux, bandeaux, taille de l'interface). */
+function applyLayout() {
+  const d = DSP();
+  if (api.setZoom) api.setZoom(d.zoom);
+  $('#view-myday .layout-tasks').dataset.side = d.mydaySide;
+  $('#view-tasks .layout-tasks').dataset.side = d.tasksSide;
+  $('#stats').classList.toggle('dsp-off', !d.tasksStats);
+  $('#view-tasks .quick').classList.toggle('dsp-off', !d.tasksQuick);
+}
+/** Ordre et visibilité des pages dans le menu (chaque section garde ses pages). */
+function orderNav() {
+  const d = DSP();
+  const secs = $$('#sidebar .nav-sec');
+  const rank = (v) => { const i = d.nav.order.indexOf(v); return i < 0 ? 1000 + NAV_DEFAULT.indexOf(v) : i; };
+  const navs = NAV_DEFAULT.map((v) => $(`#sidebar .nav[data-view="${v}"]`)).filter(Boolean);
+  const mine = navs.filter((n) => NAV_MINE.includes(n.dataset.view)).sort((a, b) => rank(a.dataset.view) - rank(b.dataset.view));
+  const rest = navs.filter((n) => !NAV_MINE.includes(n.dataset.view)).sort((a, b) => rank(a.dataset.view) - rank(b.dataset.view));
+  let at = secs[0]; mine.forEach((n) => { at.after(n); at = n; });
+  at = secs[1]; rest.forEach((n) => { at.after(n); at = n; });
+  navs.forEach((n) => { n.classList.toggle('off-nav', d.nav.hidden.includes(n.dataset.view)); n.title = navLabel(n); });
+  $('#nav-help').title = 'Aide (F1)';
+}
+/** Page ouverte au démarrage : celle choisie, sinon la dernière consultée. */
+function startView() {
+  const d = DSP();
+  const ok = (v) => { const n = v && VIEWS[v] && $(`#sidebar .nav[data-view="${v}"]`); return n && !n.hidden && !n.classList.contains('off-nav'); };
+  const want = d.start || d.lastView;
+  if (ok(want)) return want;
+  return ['tasks', ...NAV_DEFAULT].find(ok) || 'config';
+}
+/** Valeurs de départ des pages (tri, regroupements, cases à cocher) choisies dans « Mon affichage ». */
+function applyViewDefaults() {
+  const d = DSP();
+  TF.sort = d.taskSort; TF.dir = 1;
+  KB.group = d.kanbanGroup; $('#kb-done').checked = !!d.kanbanDone;
+  $('#cal-meet').checked = !!d.calMeet; $('#cal-done').checked = !!d.calDone; $('#cal-ghost').checked = !!d.calGhost;
+  G.group = d.ganttGroup; $('#g-meet').checked = !!d.ganttMeet; $('#g-done').checked = !!d.ganttDone; G.weeks = D.settings.general.ganttWeeks || 4; G.from = null;
+  AB.weeks = +d.absWeeks || 8; AB.cat = d.absCat || '';
+}
+/** Taille de l'interface : Ctrl + molette, Ctrl + « + » / « - » / « 0 ». */
+function setZoomStep(dir) {
+  const steps = [0.8, 0.9, 1, 1.1, 1.25, 1.4, 1.5];
+  const d = DSP(); const cur = +d.zoom || 1;
+  let i = steps.findIndex((z) => z >= cur - 0.001); if (i < 0) i = steps.length - 1;
+  d.zoom = dir === 0 ? 1 : steps[Math.max(0, Math.min(steps.length - 1, (steps[i] > cur + 0.001 && dir > 0 ? i - 1 : i) + dir))];
+  api.setZoom(d.zoom); save(false, true);
+  toast(`🔍 Taille de l'interface : ${Math.round(d.zoom * 100)} %`);
+  if (currentView === 'config') renderConfig();
+}
+addEventListener('wheel', (e) => { if (!e.ctrlKey || !D) return; e.preventDefault(); setZoomStep(e.deltaY < 0 ? 1 : -1); }, { passive: false });
 function renderAll() {
-  U.applyAppearance(D.settings); buildNav(); applyLinksTitle();
+  U.applyAppearance(D.settings); applyLayout(); buildNav(); applyLinksTitle();
   const live = D.tasks.filter((t) => !t.archived && !t.done);
   const late = live.filter((t) => U.status(t) === 'late' && inScope(t, SHM() ? 'team' : 'all')).length;
   $('#nav-late').textContent = late || '';
@@ -3344,7 +3402,7 @@ function renderConfig() {
   const cb = (k, label) => `<label class="chk"><input type="checkbox" data-k="${k}" ${getP(s, k) ? 'checked' : ''}> ${label}</label>`;
   const num = (k, min, max) => `<input type="number" data-k="${k}" value="${getP(s, k) ?? ''}" min="${min}" max="${max}">`;
   const c = s.excel.columns;
-  $('#cfg').innerHTML = `
+  $('#cfg').innerHTML = `${displayCards()}
   <div class="card cfg-wide" id="cf-shared">
     <h2>🤝 Version partagée (équipe)</h2>
     <p class="hint">Partage avec vos collègues les tâches d'équipe, le planning, les absences, les documents utiles, les liens communs et le carnet d'adresses, grâce à un <b>dossier commun</b> où chacun peut lire et écrire (partage réseau, ou dossier SharePoint / OneDrive synchronisé). Il n'y a pas de serveur à installer. Votre espace personnel (tâches privées, mails à traiter, rendez-vous Outlook, mes liens) et tous vos réglages d'apparence et d'organisation restent sur votre poste.</p>
@@ -3373,8 +3431,6 @@ function renderConfig() {
     <div class="frow">${cb('general.closeToTray', 'Fermer la fenêtre = continuer en arrière-plan (icône près de l\'horloge)')}</div>
     <div class="frow">${cb('general.widget', 'Afficher le widget flottant (échéances du jour)')}</div>
     <div class="frow" style="padding-left:24px">${cb('general.widgetOnTop', 'Widget toujours au premier plan')}</div>
-    <div class="frow"><label>Apparence</label><select data-k="general.appearance"><option value="sombre" ${s.general.appearance !== 'clair' ? 'selected' : ''}>Sombre</option><option value="clair" ${s.general.appearance === 'clair' ? 'selected' : ''}>Clair</option></select></div>
-    <div class="frow"><label>Durée affichée du Gantt</label><select data-k="general.ganttWeeks" data-num>${[2, 4, 6, 8, 12].map((w) => `<option value="${w}" ${s.general.ganttWeeks === w ? 'selected' : ''}>${w} semaines</option>`).join('')}</select></div>
     <div class="frow"><label>Archiver automatiquement</label>${num('general.autoArchiveDays', 0, 365)} <span style="color:var(--muted)">jours après la fin (0 = jamais)</span></div>
   </div>
 
@@ -3755,8 +3811,177 @@ $('#cfg').addEventListener('click', async (e) => {
 });
 let CT_RES = [];
 // ---- Configuration : onglets
-const CFG_TABS = [['tout', 'Tout'], ['partage', '🤝 Partage'], ['general', '⚙ Général'], ['rappels', '🔔 Rappels & calendrier'], ['outlook', '📅 Outlook & Excel'], ['equipe', '👥 Équipe'], ['absences', '🌴 Absences'], ['carnet', '📇 Carnet d\'adresses'], ['donnees', '🏷 Thèmes & données']];
-const CFG_TAB_OF = [[/Version partagée/, 'partage'], [/Absences et contraintes/, 'absences'], [/Général|Ajout rapide|Modèles/, 'general'], [/Échéances|non travaillés/, 'rappels'], [/Excel|Outlook/, 'outlook'], [/Équipe|Hiérarchie|Groupes|Approbation/, 'equipe'], [/Carnet|Envoi de documents/, 'carnet'], [/Thèmes|Données/, 'donnees']];
+// ---------------------------------------------------------------- Configuration « 🎨 Mon affichage »
+const DSP_VIEWS_FR = { myday: 'Ma journée', mytasks: 'Mes tâches', mails: 'Mails à traiter', meetings: 'Mes rendez-vous', mylinks: 'Mes liens', tasks: 'Tâches', approvals: 'Approbations', kanban: 'Kanban', calendar: 'Calendrier', gantt: 'Planning (Gantt)', absences: 'Absences', docs: 'Documents utiles', links: 'Liens utiles', stats: 'Statistiques', archives: 'Archives' };
+const navName = (v) => { const n = $(`#sidebar .nav[data-view="${v}"]`); return (n && navLabel(n)) || DSP_VIEWS_FR[v] || v; };
+const navIco = (v) => { const n = $(`#sidebar .nav[data-view="${v}"] .ico`); return n ? n.textContent : '•'; };
+/** Petites vignettes de disposition (menu / panneau). */
+function layoutSvg(kind, pos) {
+  const m = 'fill="currentColor" opacity=".55"', c = 'fill="currentColor" opacity=".18"', a = 'fill="var(--accent)"';
+  if (kind === 'menu') {
+    const R = { gauche: `<rect x="2" y="2" width="20" height="56" rx="3" ${m}/><rect x="25" y="2" width="69" height="56" rx="3" ${c}/>`, droite: `<rect x="74" y="2" width="20" height="56" rx="3" ${m}/><rect x="2" y="2" width="69" height="56" rx="3" ${c}/>`,
+      haut: `<rect x="2" y="2" width="92" height="11" rx="3" ${m}/><rect x="2" y="16" width="92" height="42" rx="3" ${c}/>`, bas: `<rect x="2" y="47" width="92" height="11" rx="3" ${m}/><rect x="2" y="2" width="92" height="42" rx="3" ${c}/>` };
+    return `<svg viewBox="0 0 96 60">${R[pos]}</svg>`;
+  }
+  const R = { droite: `<rect x="2" y="2" width="62" height="56" rx="3" ${c}/><rect x="67" y="2" width="27" height="56" rx="3" ${a} opacity=".6"/>`, gauche: `<rect x="32" y="2" width="62" height="56" rx="3" ${c}/><rect x="2" y="2" width="27" height="56" rx="3" ${a} opacity=".6"/>`,
+    dessous: `<rect x="2" y="2" width="92" height="36" rx="3" ${c}/><rect x="2" y="41" width="92" height="17" rx="3" ${a} opacity=".6"/>`, masque: `<rect x="2" y="2" width="92" height="56" rx="3" ${c}/>` };
+  return `<svg viewBox="0 0 96 60">${R[pos]}</svg>`;
+}
+function displayCards() {
+  const s = D.settings; const d = DSP();
+  const dsel = (k, opts, num) => `<select data-k="display.${k}" ${num ? 'data-num' : ''}>${opts.map(([v, l]) => `<option value="${v}" ${String(d[k]) === String(v) ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+  const dcb = (k, label) => `<label class="chk"><input type="checkbox" data-k="display.${k}" ${d[k] ? 'checked' : ''}> ${label}</label>`;
+  const pick = (k, v, inner, cls, title) => `<button type="button" class="${cls}${String(d[k]) === String(v) ? ' on' : ''}" data-dset="${k}" data-val="${U.esc(String(v))}" ${title ? `title="${U.esc(title)}"` : ''}>${inner}</button>`;
+  const ACC = ['#4f8cff', '#2563eb', '#0ea5e9', '#14b8a6', '#16a34a', '#84cc16', '#eab308', '#f97316', '#ef4444', '#db2777', '#a855f7', '#6366f1', '#64748b'];
+  const BGS = { dark: ['#0b1220', '#000000', '#111111', '#1a1d23', '#0f172a', '#1b1430', '#0c1f1a', '#221510'], light: ['#f3f5f9', '#ffffff', '#f5f5f4', '#eef2ff', '#ecfdf5', '#fff7ed', '#fdf2f8', '#f1f5f9'] };
+  const base = U.THEMES[U.themeKey(d)].base;
+  const themeCard = ([k, t]) => {
+    const sw = t.sw || (k === 'auto' ? ['#0b1220', '#ffffff', '#4f8cff'] : ['#888', '#aaa', '#4f8cff']);
+    const txt = (t.v && t.v.text) || (t.base === 'light' ? '#172033' : '#e6ecf7');
+    const prev = k === 'auto' ? `<i style="background:#111a2e"></i><i style="background:linear-gradient(90deg,#0b1220 50%,#f3f5f9 50%)"><b style="width:70%;background:#4f8cff"></b><b style="width:45%;background:#8b9bbb"></b></i>`
+      : `<i style="background:${sw[1]}"></i><i style="background:${sw[0]}"><b style="width:70%;background:${sw[2]}"></b><b style="width:45%;background:${txt};opacity:.5"></b></i>`;
+    return pick('theme', k, `<div class="th-prev">${prev}</div><span>${U.esc(t.label)}</span>`, 'th-card');
+  };
+  const navs = NAV_DEFAULT.slice().sort((a, b) => { const r = (v) => { const i = d.nav.order.indexOf(v); return i < 0 ? 1000 + NAV_DEFAULT.indexOf(v) : i; }; return r(a) - r(b); });
+  const avail = (v) => { const n = $(`#sidebar .nav[data-view="${v}"]`); return n && !n.hidden; };
+  const navRows = (list) => list.map((v, i) => `<div class="nr ${d.nav.hidden.includes(v) ? 'hid' : ''}" data-nv="${v}">
+      <input type="checkbox" data-navvis ${d.nav.hidden.includes(v) ? '' : 'checked'} title="Afficher cette page dans le menu"><span class="ico">${navIco(v)}</span><span class="n">${U.esc(navName(v))}</span>
+      <button class="icon-btn" data-navmv="-1" ${i ? '' : 'disabled'} title="Monter">▲</button><button class="icon-btn" data-navmv="1" ${i < list.length - 1 ? '' : 'disabled'} title="Descendre">▼</button></div>`).join('');
+  const mineL = navs.filter((v) => NAV_MINE.includes(v) && avail(v)), restL = navs.filter((v) => !NAV_MINE.includes(v) && avail(v));
+  const startOpts = [['', 'La dernière page consultée'], ...navs.filter(avail).map((v) => [v, navName(v)])];
+  // liens : une colonne par page de liens
+  const linkScopes = SHM() ? [['perso', 'Mes liens'], ['commun', 'Liens communs']] : [['all', 'Liens utiles']];
+  const linkCol = ([sc, label]) => {
+    const v = lv(sc); const key = LV_KEY(sc);
+    const ls = (k, opts) => `<select data-k="${key}.${k}" ${k === 'cols' ? 'data-num' : ''}>${opts.map(([val, l]) => `<option value="${val}" ${String(v[k]) === String(val) ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+    const lc = (k, l) => `<label class="chk"><input type="checkbox" data-k="${key}.${k}" ${v[k] ? 'checked' : ''}> ${l}</label>`;
+    return `<div><h3>${label}</h3>
+      <div class="frow"><label>Disposition</label>${ls('layout', [['colonnes', 'Colonnes libres (encarts empilés)'], ['grille', 'Grille alignée']])}</div>
+      <div class="frow"><label>Taille des encarts</label>${ls('size', LV_SIZES)}</div>
+      <div class="frow"><label>Colonnes</label>${ls('cols', [['0', 'Automatique'], ['1', '1'], ['2', '2'], ['3', '3'], ['4', '4'], ['5', '5'], ['6', '6']])}</div>
+      <div class="frow"><label>Ordre des liens</label>${ls('sort', [['manuel', 'Manuel (glisser-déposer)'], ['nom', 'Alphabétique']])}</div>
+      <div class="frow">${lc('showIcons', 'Icônes')}</div>
+      <div class="frow">${lc('showTarget', 'Chemin / adresse sous le nom')}</div>
+      <div class="frow">${lc('showCount', 'Nombre de liens par encart')}</div>
+      <div class="frow">${lc('showEmpty', 'Encarts sans lien')}</div>
+      <div class="frow">${lc('showHidden', 'Liens et encarts masqués')}</div>
+      <div class="btns"><button class="btn small" data-lvgo="${sc}">Ordre et intitulés des encarts…</button></div></div>`;
+  };
+  const g = gs();
+  const gsel = (k, opts) => `<select data-k="gantt.${k}">${opts.map(([v, l]) => `<option value="${v}" ${String(g[k]) === String(v) ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
+  return `
+  <div class="card" id="cf-look">
+    <h2>🎨 Thème et couleurs</h2><p class="hint">Réglages personnels, propres à ce poste${SHM() ? ' (vos collègues gardent les leurs)' : ''}. Ils s'appliquent tout de suite.</p>
+    <div class="th-grid">${Object.entries(U.THEMES).map(themeCard).join('')}</div>
+    <div class="frow" style="margin-top:12px"><label>Couleur d'accentuation</label><div class="sw-row">${pick('accent', '', '', 'sw none', 'Couleur du thème')}${ACC.map((c) => pick('accent', c, '', 'sw', c).replace('class="sw', `style="background:${c}" class="sw`)).join('')}<input type="color" class="color-in" data-dcolor="accent" value="${/^#[0-9a-f]{6}$/i.test(d.accent) ? d.accent : '#4f8cff'}" title="Autre couleur…"></div></div>
+    <div class="frow"><label>Couleur de fond</label><div class="sw-row">${pick('bgColor', '', '', 'sw none', 'Couleur du thème')}${BGS[base].map((c) => pick('bgColor', c, '', 'sw', c).replace('class="sw', `style="background:${c}" class="sw`)).join('')}<input type="color" class="color-in" data-dcolor="bgColor" value="${/^#[0-9a-f]{6}$/i.test(d.bgColor) ? d.bgColor : (base === 'light' ? '#f3f5f9' : '#0b1220')}" title="Autre couleur…"></div></div>
+    <div class="frow"><label>Motif du fond</label>${dsel('bg', [['uni', 'Uni'], ['degrade', 'Dégradé léger'], ['teinte', 'Teinté (couleur d\'accentuation)'], ['points', 'Points'], ['grille', 'Quadrillage'], ['lignes', 'Rayures fines']])}</div>
+    <div class="frow"><label>Coins</label>${dsel('radius', [['carre', 'Carrés'], ['normal', 'Arrondis'], ['rond', 'Très arrondis']])}</div>
+    <div class="frow">${dcb('anim', 'Animations et transitions')}</div>
+  </div>
+
+  <div class="card">
+    <h2>🔤 Police et taille</h2><p class="hint">Polices installées avec Windows. La taille s'ajuste aussi avec <b>Ctrl + molette</b> ou <b>Ctrl + / Ctrl −</b> (Ctrl 0 = 100 %).</p>
+    <div class="font-grid">${Object.entries(U.FONTS).map(([k, [l, ff]]) => pick('font', k, `<b style="font-family:${U.esc(ff)}">Aa Bb 123</b><small style="font-family:${U.esc(ff)}">${U.esc(l)}</small>`, 'font-card')).join('')}</div>
+    <div class="frow" style="margin-top:10px"><label>Taille de l'interface</label>${dsel('zoom', [['0.8', '80 % (petite)'], ['0.9', '90 %'], ['1', '100 % (normale)'], ['1.1', '110 %'], ['1.25', '125 % (grande)'], ['1.4', '140 %'], ['1.5', '150 % (très grande)']], true)}</div>
+    <div class="frow"><label>Densité</label>${dsel('density', [['compacte', 'Compacte (plus de lignes à l\'écran)'], ['normale', 'Normale'], ['aeree', 'Aérée']])}</div>
+  </div>
+
+  <div class="card">
+    <h2>🧭 Disposition</h2><p class="hint">Place du menu et des panneaux dans la fenêtre.</p>
+    <div class="frow"><label>Menu</label><div class="lay-grid" style="flex:1">${['gauche', 'droite', 'haut', 'bas'].map((p) => pick('menuPos', p, layoutSvg('menu', p) + { gauche: 'À gauche', droite: 'À droite', haut: 'En haut', bas: 'En bas' }[p], 'lay-card')).join('')}</div></div>
+    <div class="frow"><label>Libellés du menu</label>${dsel('menuLabels', [['texte', 'Icônes et texte'], ['icones', 'Icônes seules (menu réduit)']])}</div>
+    <div class="frow"><label>Panneau de « Ma journée »</label><div class="lay-grid" style="flex:1">${['droite', 'gauche', 'dessous', 'masque'].map((p) => pick('mydaySide', p, layoutSvg('side', p) + { droite: 'À droite', gauche: 'À gauche', dessous: 'En dessous', masque: 'Masqué' }[p], 'lay-card')).join('')}</div></div>
+    <div class="frow"><label>Panneau des « Tâches »</label><div class="lay-grid" style="flex:1">${['droite', 'gauche', 'dessous', 'masque'].map((p) => pick('tasksSide', p, layoutSvg('side', p) + { droite: 'À droite', gauche: 'À gauche', dessous: 'En dessous', masque: 'Masqué' }[p], 'lay-card')).join('')}</div></div>
+    <div class="frow">${dcb('tasksStats', 'Tâches : afficher les compteurs (en retard, aujourd\'hui…)')}</div>
+    <div class="frow">${dcb('tasksQuick', 'Tâches : afficher la barre d\'ajout rapide')}</div>
+    <div class="frow"><label>Largeur du contenu</label>${dsel('width', [['pleine', 'Toute la largeur de la fenêtre'], ['centree', 'Centrée (grands écrans)']])}</div>
+  </div>
+
+  <div class="card">
+    <h2>☰ Menu et pages</h2><p class="hint">Cochez les pages à afficher dans le menu et choisissez leur ordre. Une page décochée reste accessible par les liens de l'application.</p>
+    <div class="frow"><label>Page d'accueil</label>${dsel('start', startOpts)}</div>
+    <div class="nav-ed">${SHM() ? '<div class="nr sec">👤 Mon espace</div>' : ''}${navRows(mineL)}${SHM() ? '<div class="nr sec">👥 Équipe</div>' : ''}${navRows(restL)}</div>
+    <div class="btns"><button class="btn small" id="dsp-navreset">Ordre et pages par défaut</button></div>
+  </div>
+
+  <div class="card">
+    <h2>📅 Plannings et représentations</h2><p class="hint">Présentation proposée à l'ouverture de chaque page (vous pouvez toujours la changer sur la page).</p>
+    <div class="dsp-2col">
+      <div><h3>✔ Tâches</h3>
+        <div class="frow"><label>Trier par</label>${dsel('taskSort', [['deadline', 'Échéance'], ['priority', 'Priorité'], ['title', 'Intitulé'], ['theme', 'Thème'], ['progress', 'Avancement']])}</div>
+        <h3>▥ Kanban</h3>
+        <div class="frow"><label>Colonnes</label>${dsel('kanbanGroup', [['statut', 'Par statut (à faire, en cours, terminé)'], ['personne', 'Par personne'], ['priorite', 'Par priorité'], ['theme', 'Par thème']])}</div>
+        <div class="frow">${dcb('kanbanDone', 'Afficher les tâches terminées')}</div>
+        <h3>📅 Calendrier</h3>
+        <div class="frow">${dcb('calMeet', 'Réunions Outlook')} ${dcb('calDone', 'Tâches terminées')}</div>
+        <div class="frow">${dcb('calGhost', 'Prochaines occurrences des tâches récurrentes')}</div>
+        <h3>🌴 Absences</h3>
+        <div class="frow"><label>Période affichée</label>${dsel('absWeeks', [['4', '4 semaines'], ['8', '8 semaines'], ['13', '3 mois'], ['26', '6 mois']], true)}</div>
+        <div class="frow"><label>Afficher</label>${dsel('absCat', [['', 'Absences et contraintes'], ['absence', 'Absences seulement'], ['contrainte', 'Contraintes seulement']])}</div>
+      </div>
+      <div><h3>▤ Planning (Gantt)</h3>
+        <div class="frow"><label>Durée affichée</label><select data-k="general.ganttWeeks" data-num>${[2, 4, 6, 8, 12].map((w) => `<option value="${w}" ${s.general.ganttWeeks === w ? 'selected' : ''}>${w} semaines</option>`).join('')}</select></div>
+        <div class="frow"><label>Regroupement</label>${dsel('ganttGroup', [['none', 'Sans regroupement'], ['theme', 'Par thème'], ['person', 'Par personne']])}</div>
+        <div class="frow">${dcb('ganttMeet', 'Réunions Outlook')} ${dcb('ganttDone', 'Tâches terminées')}</div>
+        <div class="frow"><label>Style des barres</label>${gsel('style', BAR_STYLES)}</div>
+        <div class="frow"><label>Épaisseur</label>${gsel('height', [['fine', 'Fine'], ['normale', 'Normale'], ['epaisse', 'Épaisse']])}</div>
+        <div class="frow"><label>Couleur selon</label>${gsel('colorBy', [['theme', 'Le thème'], ['etat', 'L\'état (retard, bientôt…)']])}</div>
+        <div class="frow"><label>Texte des barres</label>${gsel('label', [['titre-pct', 'Titre + %'], ['titre', 'Titre'], ['titre-dates', 'Titre + dates'], ['dates', 'Dates'], ['pct', 'Pourcentage'], ['aucun', 'Aucun']])}</div>
+        <div class="frow"><label>Position du texte</label>${gsel('labelPos', [['dedans', 'Dans la barre'], ['apres', 'À droite de la barre']])}</div>
+        <div class="frow"><label class="chk"><input type="checkbox" data-k="gantt.showProgress" ${g.showProgress ? 'checked' : ''}> Avancement dans la barre</label> <label class="chk"><input type="checkbox" data-k="gantt.shadow" ${g.shadow ? 'checked' : ''}> Ombre</label></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>🔗 Affichage des liens</h2><p class="hint">Éléments affichés sur ${SHM() ? 'les pages de liens' : 'la page des liens'}. L'ordre, l'intitulé et la largeur des encarts se règlent sur la page (glisser-déposer).</p>
+    <div class="dsp-2col">${linkScopes.map(linkCol).join('')}</div>
+  </div>
+
+  <div class="card">
+    <h2>↺ Réinitialiser l'affichage</h2><p class="hint">Revenir au thème, à la police et à la disposition d'origine (vos données ne sont pas touchées).</p>
+    <div class="btns"><button class="btn small" id="dsp-reset">Rétablir l'affichage par défaut</button></div>
+  </div>`;
+}
+/** Réglage d'affichage modifié depuis la configuration : appliqué partout tout de suite. */
+function displayChanged(rerender = true) {
+  U.applyAppearance(D.settings); applyLayout();
+  save(false, true); renderAll();
+  if (rerender && currentView === 'config') renderConfig();
+}
+$('#cfg').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-dset]');
+  if (b) { const d = DSP(); const k = b.dataset.dset; d[k] = b.dataset.val; if (k === 'theme') { D.settings.general.appearance = U.THEMES[U.themeKey(d)].base === 'light' ? 'clair' : 'sombre'; d.bgColor = ''; } return displayChanged(); }
+  const mv = e.target.closest('[data-navmv]');
+  if (mv) {
+    const d = DSP(); const v = mv.closest('[data-nv]').dataset.nv;
+    const grp = NAV_MINE.includes(v) ? NAV_MINE : NAV_DEFAULT.filter((x) => !NAV_MINE.includes(x));
+    const r = (x) => { const i = d.nav.order.indexOf(x); return i < 0 ? 1000 + NAV_DEFAULT.indexOf(x) : i; };
+    const all = NAV_DEFAULT.slice().sort((a, c) => r(a) - r(c));
+    const list = all.filter((x) => grp.includes(x)); const i = list.indexOf(v); const j = i + +mv.dataset.navmv;
+    if (j < 0 || j >= list.length) return;
+    const ia = all.indexOf(v), ib = all.indexOf(list[j]); [all[ia], all[ib]] = [all[ib], all[ia]];
+    d.nav.order = all;
+    return displayChanged();
+  }
+  if (e.target.id === 'dsp-navreset') { DSP().nav = { order: [], hidden: [] }; return displayChanged(); }
+  if (e.target.id === 'dsp-reset') {
+    const keep = { nav: DSP().nav, lastView: DSP().lastView };
+    D.settings.display = { ...JSON.parse(JSON.stringify(U.DISPLAY_DEF)), ...keep, theme: 'nuit' }; D.settings.general.appearance = 'sombre';
+    applyViewDefaults(); toast('Affichage par défaut rétabli', 'ok'); return displayChanged();
+  }
+  const lg = e.target.closest('[data-lvgo]');
+  if (lg) { setView(lg.dataset.lvgo === 'perso' ? 'mylinks' : 'links'); setTimeout(() => openLinksLook(), 120); }
+});
+$('#cfg').addEventListener('change', (e) => {
+  const t = e.target;
+  if (t.dataset.navvis !== undefined) { const d = DSP(); toggleIn(d.nav.hidden, t.closest('[data-nv]').dataset.nv, !t.checked); return displayChanged(); }
+  if (t.dataset.dcolor) { DSP()[t.dataset.dcolor] = t.value; return displayChanged(); }
+});
+
+const CFG_TABS = [['tout', 'Tout'], ['affichage', '🎨 Mon affichage'], ['partage', '🤝 Partage'], ['general', '⚙ Général'], ['rappels', '🔔 Rappels & calendrier'], ['outlook', '📅 Outlook & Excel'], ['equipe', '👥 Équipe'], ['absences', '🌴 Absences'], ['carnet', '📇 Carnet d\'adresses'], ['donnees', '🏷 Thèmes & données']];
+const CFG_TAB_OF = [[/Thème et couleurs|Police et taille|Disposition|Menu et pages|Plannings et représentations|Affichage des liens|Réinitialiser l'affichage/, 'affichage'], [/Version partagée/, 'partage'], [/Absences et contraintes/, 'absences'], [/Général|Ajout rapide|Modèles/, 'general'], [/Échéances|non travaillés/, 'rappels'], [/Excel|Outlook/, 'outlook'], [/Équipe|Hiérarchie|Groupes|Approbation/, 'equipe'], [/Carnet|Envoi de documents/, 'carnet'], [/Thèmes|Données/, 'donnees']];
 let CFG_TAB = 'tout';
 function applyCfgTab() {
   let bar = $('#cfg-tabs');
@@ -3780,6 +4005,10 @@ $('#cfg').addEventListener('change', (e) => {
     if (el.type === 'number' || el.dataset.num !== undefined) v = Number(v);
     setP(D.settings, el.dataset.k, v);
     if (el.dataset.k === 'general.ganttWeeks') { G.weeks = v; G.from = null; }
+    if (/^(display|gantt|linksView|linksViewCommon)\./.test(el.dataset.k) || el.dataset.k === 'general.ganttWeeks') {
+      if (/^display\.(taskSort|kanban|cal|gantt|abs)/.test(el.dataset.k)) applyViewDefaults();
+      return displayChanged();
+    }
     save();
     if (/^(absConfig|approval)\./.test(el.dataset.k)) { renderConfig(); renderAll(); return; }
     if (['outlook.enabled', 'outlook.method', 'general.appearance', 'outlook.push.enabled', 'calendar.holidays', 'calendar.alsace', 'quickAdd.enabled'].includes(el.dataset.k)) { save(true); renderAll(); }
@@ -4111,8 +4340,11 @@ async function importExcel() {
   }
   lastSnap = snapNow();
   setTimeout(notifyDecisions, 1500);
-  $('#foot').innerHTML = `v${INFO.version}${INFO.portable ? ' · portable' : ''}<br>Ctrl+N : nouvelle tâche · Ctrl+Z : annuler`;
+  $('#foot').innerHTML = `v${INFO.version}${INFO.portable ? ' · portable' : ''}<br>Ctrl+N : nouvelle tâche · Ctrl+Z : annuler<br><a href="#" id="foot-look">🎨 Mon affichage</a>`;
+  $('#foot-look').onclick = (e) => { e.preventDefault(); CFG_TAB = 'affichage'; setView('config'); };
+  applyViewDefaults();
   renderAll();
+  { const sv = startView(); if (sv !== currentView) setView(sv); }
   api.onData(receiveData);
   api.onNavigate((v) => { if (v === 'new-task') { setView('tasks'); editTask(); } else setView(v); });
   api.onFocusTask((id) => {

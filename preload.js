@@ -1,8 +1,10 @@
 'use strict';
-const { contextBridge, ipcRenderer, webUtils } = require('electron');
+const { contextBridge, ipcRenderer, webUtils, webFrame } = require('electron');
 
 contextBridge.exposeInMainWorld('api', {
   getData: () => ipcRenderer.invoke('data:get'),
+  /** Taille de l'interface (zoom de la fenêtre) : 0,7 à 1,6. */
+  setZoom: (f) => { const z = Math.max(0.7, Math.min(1.6, Number(f) || 1)); if (Math.abs(webFrame.getZoomFactor() - z) > 0.001) webFrame.setZoomFactor(z); },
   save: (payload) => ipcRenderer.invoke('data:save', payload),
   info: () => ipcRenderer.invoke('info'),
   onData: (cb) => ipcRenderer.on('data-changed', (_e, d) => cb(d)),

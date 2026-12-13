@@ -49,9 +49,7 @@
       const n = parseInt(h.length === 3 ? h.split('').map((c) => c + c).join('') : h, 16);
       return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
     },
-    applyAppearance: (settings) => {
-      document.documentElement.dataset.theme = (settings && settings.general && settings.general.appearance) === 'clair' ? 'light' : 'dark';
-    },
+    applyAppearance: (settings) => U.applyDisplay(settings),
     chime: () => {
       try {
         const ctx = new AudioContext();
@@ -343,6 +341,86 @@
     const a = t.assignees || [];
     if (!a.length) return !(sh && sh.enabled) || !t._cu || t._cu === sh.user;
     return me ? U.concerns(settings, t, me) : !(sh && sh.enabled);
+  };
+  // ---------------------------------------------------------------- Affichage personnel (thèmes, police, taille…)
+  /** Thèmes proposés : base claire ou sombre + couleurs (les variables absentes gardent celles de la base). */
+  U.THEMES = {
+    auto: { label: 'Automatique (comme Windows)', base: 'auto' },
+    nuit: { label: 'Nuit bleue', base: 'dark', sw: ['#0b1220', '#111a2e', '#4f8cff'] },
+    ardoise: { label: 'Ardoise', base: 'dark', sw: ['#17181c', '#202227', '#8b5cf6'], v: { bg: '#17181c', panel: '#202227', panel2: '#272a30', line: '#30333a', line2: '#3c4049', text: '#ececf1', muted: '#9a9cab', input: '#1b1c21', accent: '#8b5cf6' } },
+    ocean: { label: 'Océan', base: 'dark', sw: ['#061a23', '#0b2531', '#14b8a6'], v: { bg: '#061a23', panel: '#0b2531', panel2: '#0f2e3c', line: '#17404f', line2: '#1f5062', text: '#e0f2f7', muted: '#86aebb', input: '#08202a', accent: '#14b8a6' } },
+    foret: { label: 'Forêt', base: 'dark', sw: ['#0d1a12', '#13241a', '#22c55e'], v: { bg: '#0d1a12', panel: '#13241a', panel2: '#182d20', line: '#21402c', line2: '#2a4f37', text: '#e4f1e8', muted: '#8fb39b', input: '#0f1f15', accent: '#16a34a' } },
+    aubergine: { label: 'Aubergine', base: 'dark', sw: ['#1a1022', '#23162e', '#c084fc'], v: { bg: '#1a1022', panel: '#23162e', panel2: '#2b1c38', line: '#3a2849', line2: '#4a345c', text: '#f0e8f7', muted: '#a993bb', input: '#1e1327', accent: '#a855f7' } },
+    braise: { label: 'Braise', base: 'dark', sw: ['#1c1210', '#261815', '#f97316'], v: { bg: '#1c1210', panel: '#261815', panel2: '#2e1e1a', line: '#3d2923', line2: '#4d342c', text: '#f6ebe6', muted: '#b39a90', input: '#201512', accent: '#ea580c' } },
+    contraste: { label: 'Contraste élevé', base: 'dark', sw: ['#000000', '#000000', '#1f6fff'], v: { bg: '#000000', panel: '#000000', panel2: '#0d0d0d', line: '#8a8a8a', line2: '#c8c8c8', text: '#ffffff', muted: '#e0e0e0', input: '#000000', accent: '#1f6fff' } },
+    clair: { label: 'Clair', base: 'light', sw: ['#f3f5f9', '#ffffff', '#2563eb'] },
+    papier: { label: 'Papier (blanc pur)', base: 'light', sw: ['#ffffff', '#ffffff', '#111827'], v: { bg: '#ffffff', panel: '#ffffff', panel2: '#fafafa', line: '#e5e7eb', line2: '#d1d5db', text: '#111827', muted: '#6b7280', input: '#ffffff', accent: '#2563eb' } },
+    sepia: { label: 'Sépia', base: 'light', sw: ['#f4efe6', '#fffaf2', '#b45309'], v: { bg: '#f4efe6', panel: '#fffaf2', panel2: '#f8f1e5', line: '#e6dccb', line2: '#d8cab3', text: '#3b3024', muted: '#7d6c58', input: '#fffdf8', accent: '#b45309' } },
+    lavande: { label: 'Lavande', base: 'light', sw: ['#f3f1fb', '#ffffff', '#7c3aed'], v: { bg: '#f3f1fb', panel: '#ffffff', panel2: '#f8f6fe', line: '#e4e0f5', line2: '#d4cdee', text: '#231c3d', muted: '#6d6590', input: '#ffffff', accent: '#7c3aed' } },
+    menthe: { label: 'Menthe', base: 'light', sw: ['#eef7f3', '#ffffff', '#059669'], v: { bg: '#eef7f3', panel: '#ffffff', panel2: '#f5fbf8', line: '#d9ece3', line2: '#c3e0d2', text: '#12291f', muted: '#5b7d6d', input: '#ffffff', accent: '#059669' } },
+    rose: { label: 'Rose poudré', base: 'light', sw: ['#fbf1f3', '#ffffff', '#db2777'], v: { bg: '#fbf1f3', panel: '#ffffff', panel2: '#fdf7f8', line: '#f1dde2', line2: '#e8c8d0', text: '#3a1823', muted: '#8a6470', input: '#ffffff', accent: '#db2777' } }
+  };
+  U.FONTS = {
+    segoe: ['Segoe UI (par défaut)', '"Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif'],
+    calibri: ['Calibri', 'Calibri, Carlito, "Segoe UI", sans-serif'],
+    arial: ['Arial', 'Arial, Helvetica, "Liberation Sans", sans-serif'],
+    verdana: ['Verdana (très lisible)', 'Verdana, "DejaVu Sans", Geneva, sans-serif'],
+    tahoma: ['Tahoma', 'Tahoma, Verdana, sans-serif'],
+    trebuchet: ['Trebuchet MS', '"Trebuchet MS", "Segoe UI", sans-serif'],
+    bahnschrift: ['Bahnschrift (moderne)', 'Bahnschrift, "DIN Alternate", "Segoe UI", sans-serif'],
+    georgia: ['Georgia (avec empattements)', 'Georgia, Cambria, "DejaVu Serif", serif'],
+    cambria: ['Cambria', 'Cambria, Georgia, serif'],
+    consolas: ['Consolas (machine à écrire)', 'Consolas, "Cascadia Mono", "DejaVu Sans Mono", monospace'],
+    comic: ['Comic Sans MS (manuscrite)', '"Comic Sans MS", "Comic Neue", cursive']
+  };
+  U.DISPLAY_DEF = {
+    theme: '', accent: '', bgColor: '', bg: 'uni', font: 'segoe', zoom: 1, density: 'normale', radius: 'normal', anim: true,
+    menuPos: 'gauche', menuLabels: 'texte', nav: { order: [], hidden: [] }, start: '', lastView: '',
+    width: 'pleine', mydaySide: 'droite', tasksSide: 'droite', tasksStats: true, tasksQuick: true,
+    taskSort: 'deadline', kanbanGroup: 'statut', kanbanDone: true, calMeet: true, calDone: false, calGhost: true,
+    ganttGroup: 'none', ganttMeet: true, ganttDone: false, absWeeks: 8, absCat: ''
+  };
+  /** Réglages d'affichage complétés par les valeurs par défaut (l'objet enregistré est complété en place). */
+  U.display = (settings) => {
+    if (!settings) return { ...U.DISPLAY_DEF };
+    const d = settings.display && typeof settings.display === 'object' ? settings.display : (settings.display = {});
+    for (const k in U.DISPLAY_DEF) if (d[k] === undefined) d[k] = JSON.parse(JSON.stringify(U.DISPLAY_DEF[k]));
+    if (!d.nav || typeof d.nav !== 'object') d.nav = { order: [], hidden: [] };
+    if (!Array.isArray(d.nav.order)) d.nav.order = [];
+    if (!Array.isArray(d.nav.hidden)) d.nav.hidden = [];
+    if (!d.theme) d.theme = ((settings.general || {}).appearance === 'clair') ? 'clair' : 'nuit'; // reprise de l'ancien réglage Sombre / Clair
+    return d;
+  };
+  const hexOk = (c) => /^#[0-9a-f]{6}$/i.test(String(c || ''));
+  /** Thème réellement appliqué (« automatique » suit le mode clair / sombre de Windows). */
+  U.themeKey = (d) => {
+    let k = U.THEMES[d.theme] ? d.theme : 'nuit';
+    if (k === 'auto') k = (typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: light)').matches) ? 'clair' : 'nuit';
+    return k;
+  };
+  U.applyDisplay = (settings) => {
+    const d = U.display(settings);
+    const root = document.documentElement;
+    const th = U.THEMES[U.themeKey(d)];
+    root.dataset.theme = th.base === 'light' ? 'light' : 'dark';
+    const vars = { ...(th.v || {}) };
+    if (hexOk(d.accent)) vars.accent = d.accent;
+    if (hexOk(d.bgColor)) vars.bg = d.bgColor;
+    for (const k of ['bg', 'panel', 'panel2', 'line', 'line2', 'text', 'muted', 'input', 'accent']) {
+      if (vars[k]) root.style.setProperty('--' + k, vars[k]); else root.style.removeProperty('--' + k);
+    }
+    if (vars.accent) root.style.setProperty('--accent2', `color-mix(in srgb, ${vars.accent} 80%, ${th.base === 'light' ? '#000' : '#fff'})`);
+    else root.style.removeProperty('--accent2');
+    root.style.setProperty('--font', (U.FONTS[d.font] || U.FONTS.segoe)[1]);
+    root.dataset.density = d.density; root.dataset.radius = d.radius; root.dataset.bg = d.bg;
+    root.dataset.anim = d.anim ? 'on' : 'off';
+    if (document.getElementById('sidebar')) { root.dataset.menu = d.menuPos; root.dataset.menuLabels = d.menuLabels; root.dataset.width = d.width; } // fenêtre principale seulement
+    if (!U._mq && typeof matchMedia === 'function') { // thème automatique : suit Windows en direct
+      U._mq = matchMedia('(prefers-color-scheme: light)');
+      U._mq.addEventListener('change', () => { if (U._last && U.display(U._last).theme === 'auto') U.applyDisplay(U._last); });
+    }
+    U._last = settings;
+    return d;
   };
   /** Couleur sûre pour un attribut style (seules les couleurs #hex passent). */
   U.safeColor = (c, def = '#64748b') => (/^#[0-9a-f]{3,8}$/i.test(String(c || '')) ? c : def);

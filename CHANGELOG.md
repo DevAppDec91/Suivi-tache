@@ -1,5 +1,15 @@
 # Historique des versions
 
+## 3.4.0 — Mon affichage
+- Nouvel onglet **Configuration → 🎨 Mon affichage** (aussi accessible par le lien en bas du menu), avec des réglages personnels propres à chaque poste :
+  - **14 thèmes** (7 sombres, 6 clairs, et Automatique qui suit Windows), couleur d'accentuation et couleur de fond au choix, motif du fond (dégradé, teinté, points, quadrillage, rayures), coins carrés ou arrondis, animations activées ou non ;
+  - **11 polices** de Windows, **taille de l'interface** de 80 à 150 % (également avec Ctrl + molette, Ctrl +/−, Ctrl 0), densité compacte, normale ou aérée ;
+  - **disposition** : menu à gauche, à droite, en haut ou en bas, avec texte ou en icônes seules ; panneaux de Ma journée et des Tâches à droite, à gauche, en dessous ou masqués ; compteurs et ajout rapide affichables ou non ; contenu pleine largeur ou centré ;
+  - **menu et pages** : choix des pages affichées, de leur ordre et de la page d'accueil (une page précise, ou la dernière consultée) ;
+  - **plannings et représentations** : présentation par défaut des Tâches, du Kanban, du Calendrier, des Absences et du Gantt (durée, regroupement, style des barres) ;
+  - **affichage des liens** : éléments affichés pour chaque page de liens.
+- Le réglage Sombre / Clair de l'onglet Général est repris automatiquement dans le nouveau choix de thème.
+
 ## 3.3.0 — matricule
 - **Équipe et hiérarchie** : la colonne « Initiales » est remplacée par le **matricule** (1re lettre du prénom + 1re lettre du nom + 6 chiffres, ex. MD123456). Il suffit de taper les 6 chiffres, les lettres sont ajoutées d'après le nom ; le matricule complet peut aussi être saisi à la main. Le champ passe en rouge si le format n'est pas respecté ou si le matricule est déjà utilisé.
 - Le matricule **remplace l'identifiant Windows** (colonne fusionnée) : il sert à reconnaître la session Windows de chacun en version partagée. Les identifiants déjà saisis sont repris ; ceux qui ne sont pas au format matricule apparaissent en rouge pour être corrigés.

@@ -76,7 +76,7 @@
 <tr><td>🗄 Archives</td><td>Tâches archivées. → [[archives|Archives]]</td></tr>
 <tr><td>⚙ Configuration</td><td>Tous les réglages. → [[configuration|Configuration]]</td></tr>
 <tr><td>❓ Aide</td><td>Ce manuel (ou <kbd>F1</kbd>).</td></tr></table>
-<p>L'apparence (sombre ou claire) se règle dans [[configuration|Configuration]] → <i>Général</i>.</p>
+<p>Le thème, les couleurs, la police, la taille et la place du menu se règlent dans [[affichage|Configuration → 🎨 Mon affichage]].</p>
 <p class="tip">Fermer la fenêtre ne quitte pas l'application : elle continue dans la zone de notification. Pour quitter réellement : clic droit sur l'icône → <b>Quitter</b>. Voir [[widget|Zone de notification et widget]].</p>`);
 
   // =====================================================================
@@ -569,9 +569,10 @@
   // =====================================================================
   page('reglages', 'Réglages', null, ['réglages', 'paramètres'], '');
   page('configuration', '⚙ Configuration', 'reglages', ['configuration', 'paramètres', 'réglages', 'options', 'onglets', 'thèmes', 'apparence', 'démarrage automatique', 'modèles', 'filtres enregistrés'], `
-<p>Les réglages sont rangés en <b>onglets</b> (Général, Rappels &amp; calendrier, Outlook &amp; Excel, Équipe, Carnet d'adresses, Thèmes &amp; données) ; l'onglet <i>Tout</i> affiche tout sur une seule page.</p>
+<p>Les réglages sont rangés en <b>onglets</b> (🎨 Mon affichage, Général, Rappels &amp; calendrier, Outlook &amp; Excel, Équipe, Carnet d'adresses, Thèmes &amp; données) ; l'onglet <i>Tout</i> affiche tout sur une seule page.</p>
 <table><tr><th>Rubrique</th><th>Contenu</th></tr>
-<tr><td>⚙ Général</td><td>Lancement avec Windows, démarrage réduit, comportement de la croix (zone de notification), [[widget|widget]], apparence sombre/claire, durée du Gantt, archivage automatique.</td></tr>
+<tr><td>⚙ Général</td><td>Lancement avec Windows, démarrage réduit, comportement de la croix (zone de notification), [[widget|widget]], archivage automatique.</td></tr>
+<tr><td>🎨 Mon affichage</td><td>Thème, couleurs, police, taille, disposition du menu et des panneaux, pages du menu, présentation des plannings et des liens. Voir [[affichage|Mon affichage]].</td></tr>
 <tr><td>🔔 Échéances &amp; rappels</td><td>Voir [[rappels|Rappels]].</td></tr>
 <tr><td>📊 Import Excel</td><td>Voir [[excel|Import et export Excel]].</td></tr>
 <tr><td>📅 Calendrier Outlook</td><td>Voir [[outlook|Outlook]].</td></tr>
@@ -585,6 +586,26 @@
 <tr><td>💾 Données</td><td>Voir [[donnees|Données et sauvegardes]].</td></tr></table>
 <p>Les réglages sont enregistrés immédiatement.</p>`);
 
+  page('affichage', '🎨 Mon affichage', 'reglages', ['affichage', 'apparence', 'thème', 'thème sombre', 'thème clair', 'couleur', 'couleurs', 'fond', 'police', 'taille', 'zoom', 'agrandir', 'disposition', 'menu', 'fenêtres', 'panneau', 'contraste', 'page d\'accueil', 'densité'], `
+<p>Configuration → onglet <b>🎨 Mon affichage</b> (ou le lien <i>🎨 Mon affichage</i> en bas du menu). Ces réglages sont <b>personnels</b> : ils restent sur votre poste et, en version partagée, chaque collègue garde les siens. Tout s'applique immédiatement.</p>
+<h2>🎨 Thème et couleurs</h2>
+<ul><li><b>14 thèmes</b> : sombres (Nuit bleue, Ardoise, Océan, Forêt, Aubergine, Braise, Contraste élevé), clairs (Clair, Papier, Sépia, Lavande, Menthe, Rose poudré) et <b>Automatique</b>, qui suit le mode clair ou sombre de Windows.</li>
+<li><b>Couleur d'accentuation</b> (boutons, page active, curseurs) : une pastille ou n'importe quelle couleur ; la pastille hachurée revient à la couleur du thème.</li>
+<li><b>Couleur de fond</b> et <b>motif</b> : uni, dégradé léger, teinté, points, quadrillage, rayures fines.</li>
+<li><b>Coins</b> carrés, arrondis ou très arrondis ; animations activées ou non.</li></ul>
+<h2>🔤 Police et taille</h2>
+<p>Onze polices de Windows (Segoe UI, Calibri, Arial, Verdana, Georgia, Consolas…). La <b>taille de l'interface</b> va de 80 à 150 % ; elle se change aussi au clavier : <kbd>Ctrl</kbd> + molette, <kbd>Ctrl</kbd> <kbd>+</kbd> / <kbd>Ctrl</kbd> <kbd>−</kbd>, <kbd>Ctrl</kbd> <kbd>0</kbd> pour revenir à 100 %. La <b>densité</b> (compacte, normale, aérée) règle l'espacement des lignes.</p>
+<h2>🧭 Disposition</h2>
+<ul><li><b>Menu</b> à gauche, à droite, en haut ou en bas de la fenêtre, avec le texte ou en <b>icônes seules</b> (le nom de la page s'affiche au survol).</li>
+<li><b>Panneau de Ma journée</b> (suggestions, absents, réunions) et <b>panneau des Tâches</b> (réunions à venir, jours non travaillés) : à droite, à gauche, en dessous ou masqué.</li>
+<li>Compteurs et barre d'ajout rapide des Tâches affichés ou non ; contenu sur toute la largeur ou centré (grands écrans).</li></ul>
+<h2>☰ Menu et pages</h2>
+<p>Cochez les pages à garder dans le menu et changez leur ordre avec ▲ ▼. Choisissez la <b>page d'accueil</b> : une page précise, ou la dernière consultée.</p>
+<h2>📅 Plannings et représentations</h2>
+<p>Présentation proposée à l'ouverture : tri des tâches, colonnes du Kanban (statut, personne, priorité, thème), éléments du calendrier, période des absences, durée et regroupement du Gantt, style, épaisseur, couleur et texte des barres. Vous pouvez toujours changer la présentation sur la page elle-même.</p>
+<h2>🔗 Affichage des liens</h2>
+<p>Pour chaque page de liens : disposition, taille des encarts, nombre de colonnes, ordre, et éléments affichés (icônes, chemin, nombre de liens, encarts vides, liens masqués). L'ordre et l'intitulé des encarts se règlent sur la page (glisser-déposer, ou <i>Ordre et intitulés des encarts…</i>).</p>
+<p class="tip"><i>Rétablir l'affichage par défaut</i> remet le thème, la police et la disposition d'origine sans toucher à vos données.</p>`),
   page('themes', '🏷 Ajouter des thèmes', 'reglages', ['thème', 'thèmes', 'ajouter un thème', 'nouveau thème', 'catégorie', 'classement', 'couleur'], `
 <p>Les thèmes classent les tâches et les liens, et donnent leur couleur aux barres du Gantt, aux cartes du Kanban, etc. Vous pouvez en ajouter autant que nécessaire, de plusieurs façons :</p>
 <ul><li>dans toute liste « Thème » (fiche d'une tâche, fiche d'un lien, actions groupées, import Excel…) : choisissez <b>＋ Nouveau thème…</b>, tapez le nom, choisissez la couleur → le thème est créé et sélectionné aussitôt ;</li>
@@ -695,7 +716,7 @@
       })
       .replace(/\{\{img\}\}/g, imgBase || 'img');
   }
-  const HELP = { pages: P, byId, order, VIEW_PAGE, render, version: '3.3.0' };
+  const HELP = { pages: P, byId, order, VIEW_PAGE, render, version: '3.4.0' };
   if (typeof module !== 'undefined' && module.exports) module.exports = HELP;
   else window.HELP = HELP;
 })();
