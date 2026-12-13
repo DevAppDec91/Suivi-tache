@@ -23,6 +23,11 @@ jobs:
   # ------------------------------------------------------------------
   aide:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -42,7 +47,15 @@ jobs:
           mkdir -p dist-help
           xvfb-run -a env MT_GUIDE="$PWD/dist-help/Guide_utilisateur_Mes_Taches.pdf" npx electron . --no-sandbox --disable-gpu
           test -s dist-help/Guide_utilisateur_Mes_Taches.pdf
+      # Release : l'aide est déposée directement sur la release (pas d'artefact : le quota de stockage est partagé)
+      - name: Aide déposée sur la release
+        if: env.RELEASE_TAG != ''
+        run: |
+          gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 || gh release create "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Mes Tâches $RELEASE_TAG" --notes "Compilation en cours…"
+          gh release upload "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --clobber dist-help/chm/MesTaches-Aide.chm dist-help/Guide_utilisateur_Mes_Taches.pdf
       - uses: actions/upload-artifact@v4
+        if: env.RELEASE_TAG == ''
+        continue-on-error: true
         with:
           name: aide
           path: |
@@ -71,7 +84,16 @@ jobs:
       - run: npm ci
       - name: Compilation (electron-builder)
         run: npm run build:win
-      - uses: actions/download-artifact@v4
+      - name: Récupération de l'aide (release)
+        if: env.RELEASE_TAG != ''
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "$env:RELEASE_TAG" -R "$env:GITHUB_REPOSITORY" -p 'MesTaches-Aide.chm' -p 'Guide_utilisateur_Mes_Taches.pdf' -D aide --clobber
+      - name: Récupération de l'aide (artefact)
+        if: env.RELEASE_TAG == ''
+        continue-on-error: true
+        uses: actions/download-artifact@v4
         with:
           name: aide
           path: aide
@@ -80,12 +102,14 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path package | Out-Null
           Move-Item dist/win-unpacked package/MesTaches
-          Copy-Item aide/chm/MesTaches-Aide.chm, aide/Guide_utilisateur_Mes_Taches.pdf, LISEZMOI.md, LICENSE, PRIVACY.md package/MesTaches/
+          Copy-Item LISEZMOI.md, LICENSE, PRIVACY.md package/MesTaches/
+          Get-ChildItem aide -Recurse -Include MesTaches-Aide.chm, Guide_utilisateur_Mes_Taches.pdf -ErrorAction SilentlyContinue | Copy-Item -Destination package/MesTaches/
           Copy-Item build/icon.ico package/MesTaches/MesTaches.ico
           Get-ChildItem package/MesTaches | Select-Object Name, Length
 
       - name: Artefact non signé
         id: unsigned
+        continue-on-error: ${{ env.SIGNPATH_ENABLED != 'true' }}
         uses: actions/upload-artifact@v4
         with:
           name: MesTaches-windows-unsigned
@@ -120,6 +144,7 @@ jobs:
           "SIGNED=$((Test-Path signed/MesTaches).ToString().ToLower())" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 
       - uses: actions/upload-artifact@v4
+        continue-on-error: true
         with:
           name: MesTaches-windows
           path: |
@@ -137,8 +162,6 @@ jobs:
           files: |
             ${{ env.ZIP_NAME }}
             ${{ env.ZIP_NAME }}.sha256
-            aide/Guide_utilisateur_Mes_Taches.pdf
-            aide/chm/MesTaches-Aide.chm
           body: |
             ## Mes Tâches ${{ env.RELEASE_TAG }}
 
