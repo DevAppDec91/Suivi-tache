@@ -1,5 +1,8 @@
 # Historique des versions
 
+## 3.4.1
+- Configuration → 🎨 Mon affichage → Affichage des liens : liste des **thèmes affichés** pour chaque page de liens (case à cocher par thème, avec son nombre de liens), boutons **Masquer les thèmes sans lien** et **Tout afficher**.
+
 ## 3.4.0 — Mon affichage
 - Nouvel onglet **Configuration → 🎨 Mon affichage** (aussi accessible par le lien en bas du menu), avec des réglages personnels propres à chaque poste :
   - **14 thèmes** (7 sombres, 6 clairs, et Automatique qui suit Windows), couleur d'accentuation et couleur de fond au choix, motif du fond (dégradé, teinté, points, quadrillage, rayures), coins carrés ou arrondis, animations activées ou non ;

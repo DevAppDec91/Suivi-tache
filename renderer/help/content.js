@@ -604,7 +604,7 @@
 <h2>📅 Plannings et représentations</h2>
 <p>Présentation proposée à l'ouverture : tri des tâches, colonnes du Kanban (statut, personne, priorité, thème), éléments du calendrier, période des absences, durée et regroupement du Gantt, style, épaisseur, couleur et texte des barres. Vous pouvez toujours changer la présentation sur la page elle-même.</p>
 <h2>🔗 Affichage des liens</h2>
-<p>Pour chaque page de liens : disposition, taille des encarts, nombre de colonnes, ordre, et éléments affichés (icônes, chemin, nombre de liens, encarts vides, liens masqués). L'ordre et l'intitulé des encarts se règlent sur la page (glisser-déposer, ou <i>Ordre et intitulés des encarts…</i>).</p>
+<p>Pour chaque page de liens : disposition, taille des encarts, nombre de colonnes, ordre, et éléments affichés (icônes, chemin, nombre de liens, encarts vides, liens masqués). La liste <b>Thèmes affichés</b> permet de cocher ou décocher chaque thème ; <i>Masquer les thèmes sans lien</i> les retire d'un clic. L'ordre et l'intitulé des encarts se règlent sur la page (glisser-déposer, ou <i>Ordre et intitulés des encarts…</i>).</p>
 <p class="tip"><i>Rétablir l'affichage par défaut</i> remet le thème, la police et la disposition d'origine sans toucher à vos données.</p>`),
   page('themes', '🏷 Ajouter des thèmes', 'reglages', ['thème', 'thèmes', 'ajouter un thème', 'nouveau thème', 'catégorie', 'classement', 'couleur'], `
 <p>Les thèmes classent les tâches et les liens, et donnent leur couleur aux barres du Gantt, aux cartes du Kanban, etc. Vous pouvez en ajouter autant que nécessaire, de plusieurs façons :</p>
@@ -716,7 +716,7 @@
       })
       .replace(/\{\{img\}\}/g, imgBase || 'img');
   }
-  const HELP = { pages: P, byId, order, VIEW_PAGE, render, version: '3.4.0' };
+  const HELP = { pages: P, byId, order, VIEW_PAGE, render, version: '3.4.1' };
   if (typeof module !== 'undefined' && module.exports) module.exports = HELP;
   else window.HELP = HELP;
 })();

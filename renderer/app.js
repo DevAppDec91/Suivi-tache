@@ -1859,8 +1859,8 @@ function applyLinksTitle() {
   const nav2 = $('.nav[data-view="mylinks"] .lbl'); if (nav2) nav2.textContent = SHM() ? linksTitle('perso') : 'Mes liens';
 }
 /** Encarts (un par thème + « Sans thème ») dans l'ordre choisi par l'utilisateur. */
-function linkGroups() {
-  const v = lv();
+function linkGroups(sc) {
+  const v = lv(sc);
   const all = [...D.settings.themes.map((t) => ({ id: t.id, theme: t.name, color: t.color })), { id: '', theme: v.noTheme || LV_DEF.noTheme, color: '#64748b' }];
   all.forEach((g, i) => { g.name = v.alias[g.id] || g.theme; g.rank = v.order.indexOf(g.id) < 0 ? 1e4 + i : v.order.indexOf(g.id); });
   return all.sort((a, b) => a.rank - b.rank);
@@ -3863,9 +3863,12 @@ function displayCards() {
       <div class="frow">${lc('showIcons', 'Icônes')}</div>
       <div class="frow">${lc('showTarget', 'Chemin / adresse sous le nom')}</div>
       <div class="frow">${lc('showCount', 'Nombre de liens par encart')}</div>
-      <div class="frow">${lc('showEmpty', 'Encarts sans lien')}</div>
+      <div class="frow">${lc('showEmpty', 'Afficher les thèmes sans lien')}</div>
       <div class="frow">${lc('showHidden', 'Liens et encarts masqués')}</div>
-      <div class="btns"><button class="btn small" data-lvgo="${sc}">Ordre et intitulés des encarts…</button></div></div>`;
+      <div class="frow"><label>Thèmes affichés</label><span class="hint" style="margin:0">Décochez un thème pour masquer son encart.</span></div>
+      <div class="nav-ed">${linkGroups(sc).map((g) => { const n = D.links.filter((l) => linkInScope(l, sc) && (U.themeOf(s, l.theme) ? l.theme : '') === g.id).length; const off = v.hidden.includes(g.id);
+        return `<label class="nr ${off ? 'hid' : ''}" style="cursor:pointer"><input type="checkbox" data-lvvis="${sc}" data-gid="${U.esc(g.id)}" ${off ? '' : 'checked'}><span class="ico" style="color:${U.safeColor(g.color)}">●</span><span class="n">${U.esc(g.name)}</span><small style="color:var(--muted)">${n ? n + ' lien' + (n > 1 ? 's' : '') : 'aucun lien'}</small></label>`; }).join('')}</div>
+      <div class="btns"><button class="btn small" data-lvempty="${sc}">Masquer les thèmes sans lien</button><button class="btn small" data-lvall="${sc}">Tout afficher</button><button class="btn small" data-lvgo="${sc}">Ordre et intitulés des encarts…</button></div></div>`;
   };
   const g = gs();
   const gsel = (k, opts) => `<select data-k="gantt.${k}">${opts.map(([v, l]) => `<option value="${v}" ${String(g[k]) === String(v) ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
@@ -3971,6 +3974,17 @@ $('#cfg').addEventListener('click', (e) => {
     D.settings.display = { ...JSON.parse(JSON.stringify(U.DISPLAY_DEF)), ...keep, theme: 'nuit' }; D.settings.general.appearance = 'sombre';
     applyViewDefaults(); toast('Affichage par défaut rétabli', 'ok'); return displayChanged();
   }
+  const le = e.target.closest('[data-lvempty]');
+  if (le) {
+    const sc = le.dataset.lvempty; const v = lv(sc); let n = 0;
+    for (const g of linkGroups(sc)) {
+      const has = D.links.some((l) => linkInScope(l, sc) && (U.themeOf(D.settings, l.theme) ? l.theme : '') === g.id);
+      if (!has && !v.hidden.includes(g.id)) { v.hidden.push(g.id); n++; }
+    }
+    toast(n ? `${n} thème(s) sans lien masqué(s)` : 'Aucun thème sans lien à masquer', 'ok'); return displayChanged();
+  }
+  const la = e.target.closest('[data-lvall]');
+  if (la) { lv(la.dataset.lvall).hidden = []; return displayChanged(); }
   const lg = e.target.closest('[data-lvgo]');
   if (lg) { setView(lg.dataset.lvgo === 'perso' ? 'mylinks' : 'links'); setTimeout(() => openLinksLook(), 120); }
 });
@@ -3978,6 +3992,7 @@ $('#cfg').addEventListener('change', (e) => {
   const t = e.target;
   if (t.dataset.navvis !== undefined) { const d = DSP(); toggleIn(d.nav.hidden, t.closest('[data-nv]').dataset.nv, !t.checked); return displayChanged(); }
   if (t.dataset.dcolor) { DSP()[t.dataset.dcolor] = t.value; return displayChanged(); }
+  if (t.dataset.lvvis) { toggleIn(lv(t.dataset.lvvis).hidden, t.dataset.gid, !t.checked); return displayChanged(); }
 });
 
 const CFG_TABS = [['tout', 'Tout'], ['affichage', '🎨 Mon affichage'], ['partage', '🤝 Partage'], ['general', '⚙ Général'], ['rappels', '🔔 Rappels & calendrier'], ['outlook', '📅 Outlook & Excel'], ['equipe', '👥 Équipe'], ['absences', '🌴 Absences'], ['carnet', '📇 Carnet d\'adresses'], ['donnees', '🏷 Thèmes & données']];
