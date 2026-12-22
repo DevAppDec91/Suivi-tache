@@ -32,7 +32,7 @@ Gestionnaire de tâches **portable** pour Windows 10/11 (sans installation), pen
 
 ## Installation
 
-1. Téléchargez la dernière version depuis la page [Releases](https://github.com/decmike91/suivi-tache/releases).
+1. Téléchargez la dernière version depuis la page [Releases](https://github.com/DevAppDec91/Suivi-tache/releases).
 2. Décompressez-la dans un dossier de votre choix (ex. `C:\Outils\MesTaches`) et lancez `MesTaches.exe`.
 3. Vos données sont enregistrées dans le dossier `MesTaches-data`, à côté du programme (sauvegarde automatique quotidienne).
 

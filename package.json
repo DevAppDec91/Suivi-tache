@@ -74,12 +74,12 @@
     },
     "copyright": "© 2026 decmike91 — licence MIT"
   },
-  "homepage": "https://github.com/decmike91/suivi-tache",
+  "homepage": "https://github.com/DevAppDec91/Suivi-tache",
   "repository": {
     "type": "git",
-    "url": "https://github.com/decmike91/suivi-tache.git"
+    "url": "https://github.com/DevAppDec91/Suivi-tache.git"
   },
   "bugs": {
-    "url": "https://github.com/decmike91/suivi-tache/issues"
+    "url": "https://github.com/DevAppDec91/Suivi-tache/issues"
   }
 }

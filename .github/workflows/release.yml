@@ -4,9 +4,7 @@ on:
   push:
     branches: [main]
     tags: ['v*']
-    paths-ignore: ['spre-terrain/**', '.github/workflows/spre-terrain.yml', 'vecto-plans/**', '.github/workflows/vecto-plans.yml']
   pull_request:
-    paths-ignore: ['spre-terrain/**', '.github/workflows/spre-terrain.yml', 'vecto-plans/**', '.github/workflows/vecto-plans.yml']
   workflow_dispatch:
     inputs:
       release_tag:
@@ -170,4 +168,4 @@ jobs:
 
             ${{ env.SIGNED == 'true' && '✅ Programme signé numériquement — Free code signing provided by SignPath.io, certificate by SignPath Foundation.' || '⚠️ Version non signée : si votre antivirus (Norton « Unproven », SmartScreen) bloque le programme, excluez le dossier **avant** d''y télécharger le fichier — voir LISEZMOI.md.' }}
 
-            Nouveautés : voir [CHANGELOG.md](https://github.com/decmike91/suivi-tache/blob/main/CHANGELOG.md).
+            Nouveautés : voir [CHANGELOG.md](https://github.com/DevAppDec91/Suivi-tache/blob/main/CHANGELOG.md).

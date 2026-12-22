@@ -13,7 +13,7 @@
 
 Si vous aviez déjà des données : copiez votre ancien dossier `MesTaches-data` à côté de `MesTaches.exe`.
 
-**Mises à jour** : quittez l'appli, téléchargez la nouvelle version depuis https://github.com/decmike91/suivi-tache/releases **dans le dossier exclu**, décompressez-la par-dessus (le dossier `MesTaches-data` est conservé), relancez. Pour la 3.2.0, remplacez **tout le dossier** (nouveau moteur Electron), pas seulement `resources\app.asar`.
+**Mises à jour** : quittez l'appli, téléchargez la nouvelle version depuis https://github.com/DevAppDec91/Suivi-tache/releases **dans le dossier exclu**, décompressez-la par-dessus (le dossier `MesTaches-data` est conservé), relancez. Pour la 3.2.0, remplacez **tout le dossier** (nouveau moteur Electron), pas seulement `resources\app.asar`.
 
 ## En arrière-plan
 - Fermer la fenêtre ne quitte pas l'application : elle reste dans la **zone de notification** (près de l'horloge ; si l'icône est masquée, cliquez sur `^` et glissez-la dans la barre). L'icône affiche un point rouge s'il y a des tâches en retard ou dues aujourd'hui.

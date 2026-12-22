@@ -6,13 +6,13 @@ Free code signing provided by [SignPath.io](https://signpath.io), certificate by
 
 ## Ce qui est signé
 
-- `MesTaches.exe`, l'exécutable Windows de l'application, contenu dans l'archive `MesTaches-<version>-windows-x64.zip` publiée sur la page [Releases](https://github.com/decmike91/suivi-tache/releases).
+- `MesTaches.exe`, l'exécutable Windows de l'application, contenu dans l'archive `MesTaches-<version>-windows-x64.zip` publiée sur la page [Releases](https://github.com/DevAppDec91/Suivi-tache/releases).
 
 Seuls les fichiers compilés à partir du code source de ce dépôt sont signés. Les composants tiers open source embarqués (environnement Electron/Chromium, bibliothèque SheetJS) restent la propriété de leurs auteurs respectifs.
 
 ## Compilation
 
-- Les fichiers signés sont compilés **uniquement par GitHub Actions** ([`.github/workflows/release.yml`](.github/workflows/release.yml)), à partir d'un tag `v*` du dépôt public `decmike91/suivi-tache`.
+- Les fichiers signés sont compilés **uniquement par GitHub Actions** ([`.github/workflows/release.yml`](.github/workflows/release.yml)), à partir d'un tag `v*` du dépôt public `DevAppDec91/Suivi-tache`.
 - Aucun fichier compilé sur un poste personnel n'est soumis à la signature.
 - La configuration de l'artefact SignPath est décrite dans [`.signpath/artifact-configuration.xml`](.signpath/artifact-configuration.xml).
 

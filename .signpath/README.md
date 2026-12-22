@@ -1,6 +1,6 @@
 # Mise en place de la signature SignPath
 
-1. Faites la demande sur le portail open source de SignPath Foundation (https://signpath.org), avec le dépôt public `decmike91/suivi-tache`.
+1. Faites la demande sur le portail open source de SignPath Foundation (https://signpath.org), avec le dépôt public `DevAppDec91/Suivi-tache`.
 2. Une fois le projet accepté, dans SignPath :
    - installez l'application GitHub SignPath sur le dépôt ;
    - créez la configuration d'artefact à partir de `artifact-configuration.xml` ;
