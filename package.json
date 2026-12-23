@@ -11,7 +11,7 @@
   "license": "MIT",
   "scripts": {
     "start": "electron .",
-    "test": "node --test tests/shared.test.js tests/common.test.js",
+    "test": "node --test tests/shared.test.js tests/common.test.js tests/signature.test.js",
     "check": "node --check main.js && node --check shared.js && node --check excel-worker.js && node --check preload.js && node --check renderer/app.js && node --check renderer/common.js && node -e \"require('./renderer/help/content.js')\"",
     "build:win": "electron-builder --win dir --x64 --publish never",
     "build:portable": "electron-builder --win portable --x64 --publish never",

@@ -1,35 +1,31 @@
-# Politique de signature du code
+# Signature des versions publiées
 
-Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
-
-**Statut :** demande en cours auprès du programme open source de la SignPath Foundation. Tant qu'elle n'est pas acceptée, les releases sont publiées **sans signature**.
+Chaque release est signée avec la clé Ed25519 commune aux applications de DevAppDec91.
 
 ## Ce qui est signé
 
-- `MesTaches.exe`, l'exécutable Windows de l'application, contenu dans l'archive `MesTaches-<version>-windows-x64.zip` publiée sur la page [Releases](https://github.com/DevAppDec91/Suivi-tache/releases).
+- `resources/app.asar`, le code de Mes Tâches. La signature couvre le nom de l'application, le numéro de version et l'empreinte SHA-256 du fichier.
+- Elle est fournie dans l'archive (`resources/app.asar.sig`) et à part dans la release (`MesTaches-<version>-app.asar.sig`).
+- L'archive zip est accompagnée de son empreinte SHA-256 (`.zip.sha256`).
 
-Seuls les fichiers compilés à partir du code source de ce dépôt sont signés. Les composants tiers open source embarqués (environnement Electron/Chromium, bibliothèque SheetJS) restent la propriété de leurs auteurs respectifs.
+`MesTaches.exe` n'a **pas** de certificat Windows (Authenticode). Cette signature prouve l'origine du code, mais Windows SmartScreen et les antivirus ne la lisent pas : voir le [guide d'installation](LISEZMOI.md).
 
-## Compilation
+## Vérifier une version
 
-- Les fichiers signés sont compilés **uniquement par GitHub Actions** ([`.github/workflows/release.yml`](.github/workflows/release.yml)), à partir d'un tag `v*` du dépôt public `DevAppDec91/Suivi-tache`.
-- Aucun fichier compilé sur un poste personnel n'est soumis à la signature.
-- La configuration de l'artefact SignPath est décrite dans [`.signpath/artifact-configuration.xml`](.signpath/artifact-configuration.xml).
+Depuis une copie de ce dépôt, avec Node.js :
 
-## Rôles
+```bash
+node tools/signature.js verifier C:\Outils\MesTaches\resources\app.asar C:\Outils\MesTaches\resources\app.asar.sig 3.4.1
+```
 
-| Rôle | Membre | Responsabilité |
-|---|---|---|
-| Auteur / committer | [@decmike91](https://github.com/decmike91) | Développement, revue de toute contribution avant fusion |
-| Relecteur (reviewer) | [@decmike91](https://github.com/decmike91) | Revue des pull requests externes |
-| Approbateur (approver) | [@decmike91](https://github.com/decmike91) | Validation manuelle de chaque demande de signature dans SignPath |
+## Publier une version signée
 
-Toutes les personnes ayant un rôle utilisent l'authentification multifacteur sur GitHub et sur SignPath. Les contributions externes ne sont intégrées qu'après revue ; seul le code fusionné dans la branche `main` et étiqueté est publié.
+1. Le secret GitHub `SPRE_SIGN_KEY` (Settings → Secrets and variables → Actions) contient tout le fichier `.pem` de la clé privée, lignes `BEGIN` et `END` comprises.
+2. Mettre à jour `version` dans `package.json` et pousser sur `main`.
+3. Actions → « Build et release » → *Run workflow*, champ `release_tag` = `vX.Y.Z` (ou pousser ce tag).
 
-## Protection et révocation
+Le workflow signe `app.asar`, contrôle la signature avec la clé publique de `tools/signature.js`, puis publie. **Sans clé, ou avec une mauvaise clé, la release est refusée.**
 
-Les mainteneurs ne détiennent pas la clé privée : elle reste chez SignPath. En cas de doute sur l'intégrité d'une version signée, la publication et la signature sont suspendues, la release concernée est retirée et SignPath est prévenu.
+## Protection de la clé
 
-## Confidentialité
-
-Voir la [politique de confidentialité](PRIVACY.md).
+La clé privée n'est jamais dans le dépôt : elle est conservée dans un coffre de mots de passe et dans le secret GitHub. Si elle est compromise, retirer les releases concernées et remplacer la clé dans toutes les applications qui l'utilisent.

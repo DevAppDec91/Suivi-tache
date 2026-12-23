@@ -36,7 +36,7 @@ Gestionnaire de tâches **portable** pour Windows 10/11 (sans installation), pen
 2. Décompressez-la dans un dossier de votre choix (ex. `C:\Outils\MesTaches`) et lancez `MesTaches.exe`.
 3. Vos données sont enregistrées dans le dossier `MesTaches-data`, à côté du programme (sauvegarde automatique quotidienne).
 
-> **Antivirus (Norton « Unproven », SmartScreen).** Tant que les versions ne sont pas signées, certains antivirus bloquent le programme par réputation. Excluez le dossier du programme **avant** d'y télécharger le fichier : voir le [guide d'installation](LISEZMOI.md). Les versions signées via SignPath (voir plus bas) ne sont pas concernées.
+> **Antivirus (Norton « Unproven », SmartScreen).** `MesTaches.exe` n'a pas de certificat Windows : certains antivirus bloquent le programme par réputation. Excluez le dossier du programme **avant** d'y télécharger le fichier : voir le [guide d'installation](LISEZMOI.md).
 
 Mise à jour : décompressez la nouvelle version par-dessus l'ancienne ; le dossier `MesTaches-data` est conservé.
 
@@ -63,13 +63,12 @@ renderer/               interface (HTML/CSS/JS), widget, fenêtre de rappel, ajo
 renderer/common.js      moteur partagé : récurrence, jours non travaillés, langage naturel, équipe
 renderer/help/          contenu de l'aide (source unique pour F1, .chm et PDF)
 tools/build-chm.js      génération du fichier d'aide Windows
+tools/signature.js      signature et vérification de app.asar
 ```
 
 ## Signature du code
 
-Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org).
-
-La signature est en cours de mise en place : voir la [politique de signature du code](CODE_SIGNING_POLICY.md). Tant qu'elle n'est pas active, les releases sont publiées sans signature.
+Le code de chaque release (`resources/app.asar`) est signé avec une clé Ed25519 : voir [la signature des versions publiées](CODE_SIGNING_POLICY.md) pour vérifier une version ou en publier une.
 
 ## Confidentialité
 

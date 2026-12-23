@@ -26,7 +26,13 @@ jobs:
     env:
       RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
       GH_TOKEN: ${{ github.token }}
+      SIGN_KEY_PRESENT: ${{ secrets.SPRE_SIGN_KEY != '' }}
     steps:
+      - name: Release impossible sans clé de signature
+        if: env.RELEASE_TAG != '' && env.SIGN_KEY_PRESENT != 'true'
+        run: |
+          echo "::error::Secret SPRE_SIGN_KEY absent : la release ne serait pas signée."
+          exit 1
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
@@ -62,16 +68,15 @@ jobs:
           retention-days: 1
 
   # ------------------------------------------------------------------
-  # Application Windows (+ signature SignPath si configurée)
+  # Application Windows, signée avec SPRE_SIGN_KEY
   # ------------------------------------------------------------------
   windows:
     needs: aide
     runs-on: windows-latest
     permissions:
       contents: write
-      actions: read
     env:
-      SIGNPATH_ENABLED: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+      SIGN_KEY_PRESENT: ${{ secrets.SPRE_SIGN_KEY != '' }}
       RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
     steps:
       - uses: actions/checkout@v4
@@ -82,6 +87,12 @@ jobs:
       - run: npm ci
       - name: Compilation (electron-builder)
         run: npm run build:win
+      # Clé Ed25519 commune aux applications ; la signature est contrôlée avec la clé publique de tools/signature.js
+      - name: Signature de app.asar
+        if: env.SIGN_KEY_PRESENT == 'true'
+        env:
+          SPRE_SIGN_KEY: ${{ secrets.SPRE_SIGN_KEY }}
+        run: node tools/signature.js signer dist/win-unpacked/resources/app.asar
       - name: Récupération de l'aide (release)
         if: env.RELEASE_TAG != ''
         shell: pwsh
@@ -100,46 +111,27 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path package | Out-Null
           Move-Item dist/win-unpacked package/MesTaches
-          Copy-Item LISEZMOI.md, LICENSE, PRIVACY.md package/MesTaches/
+          Copy-Item LISEZMOI.md, LICENSE, PRIVACY.md, CODE_SIGNING_POLICY.md package/MesTaches/
           Get-ChildItem aide -Recurse -Include MesTaches-Aide.chm, Guide_utilisateur_Mes_Taches.pdf -ErrorAction SilentlyContinue | Copy-Item -Destination package/MesTaches/
           Copy-Item build/icon.ico package/MesTaches/MesTaches.ico
           Get-ChildItem package/MesTaches | Select-Object Name, Length
 
-      - name: Artefact non signé
-        id: unsigned
-        continue-on-error: ${{ env.SIGNPATH_ENABLED != 'true' }}
-        uses: actions/upload-artifact@v4
-        with:
-          name: MesTaches-windows-unsigned
-          path: package/
-          retention-days: 1
-
-      # Signature via SignPath (actif dès que le secret SIGNPATH_API_TOKEN et les variables sont définis)
-      - name: Signature SignPath
-        if: env.SIGNPATH_ENABLED == 'true' && env.RELEASE_TAG != ''
-        uses: signpath/github-action-submit-signing-request@v1
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
-          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
-          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
-          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
-          wait-for-completion: true
-          wait-for-completion-timeout-in-seconds: 21000
-          output-artifact-directory: signed
+      - name: Contrôle de la signature
+        if: env.RELEASE_TAG != '' || env.SIGN_KEY_PRESENT == 'true'
+        run: node tools/signature.js verifier package/MesTaches/resources/app.asar
 
       - name: Archive zip
         shell: pwsh
         run: |
           $version = (Get-Content package.json | ConvertFrom-Json).version
-          $src = if (Test-Path signed/MesTaches) { 'signed/MesTaches' } else { 'package/MesTaches' }
           $name = "MesTaches-$version-windows-x64.zip"
-          Compress-Archive -Path $src -DestinationPath $name -CompressionLevel Optimal
+          Compress-Archive -Path package/MesTaches -DestinationPath $name -CompressionLevel Optimal
           $hash = (Get-FileHash $name -Algorithm SHA256).Hash.ToLower()
           "$hash  $name" | Out-File -Encoding ascii "$name.sha256"
           "ZIP_NAME=$name" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
-          "SIGNED=$((Test-Path signed/MesTaches).ToString().ToLower())" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          $sig = "MesTaches-$version-app.asar.sig"
+          if (Test-Path package/MesTaches/resources/app.asar.sig) { Copy-Item package/MesTaches/resources/app.asar.sig $sig }
+          "SIG_NAME=$sig" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
 
       - uses: actions/upload-artifact@v4
         continue-on-error: true
@@ -148,6 +140,7 @@ jobs:
           path: |
             ${{ env.ZIP_NAME }}
             ${{ env.ZIP_NAME }}.sha256
+            ${{ env.SIG_NAME }}
           retention-days: 1
 
       - name: Publication de la release
@@ -160,12 +153,16 @@ jobs:
           files: |
             ${{ env.ZIP_NAME }}
             ${{ env.ZIP_NAME }}.sha256
+            ${{ env.SIG_NAME }}
+          fail_on_unmatched_files: true
           body: |
             ## Mes Tâches ${{ env.RELEASE_TAG }}
 
             Téléchargez **${{ env.ZIP_NAME }}**, décompressez-le dans un dossier (ex. `C:\Outils\MesTaches`) puis lancez `MesTaches.exe`.
             Vos données (`MesTaches-data`) sont conservées lors d'une mise à jour.
 
-            ${{ env.SIGNED == 'true' && '✅ Programme signé numériquement — Free code signing provided by SignPath.io, certificate by SignPath Foundation.' || '⚠️ Version non signée : si votre antivirus (Norton « Unproven », SmartScreen) bloque le programme, excluez le dossier **avant** d''y télécharger le fichier — voir LISEZMOI.md.' }}
+            🔏 Code de l'application signé (`${{ env.SIG_NAME }}`) : voir [la signature des versions](https://github.com/DevAppDec91/Suivi-tache/blob/main/CODE_SIGNING_POLICY.md).
+
+            ⚠️ `MesTaches.exe` n'a pas de certificat Windows : si votre antivirus (Norton « Unproven », SmartScreen) bloque le programme, excluez le dossier **avant** d'y télécharger le fichier — voir LISEZMOI.md.
 
             Nouveautés : voir [CHANGELOG.md](https://github.com/DevAppDec91/Suivi-tache/blob/main/CHANGELOG.md).
